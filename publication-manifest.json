@@ -167,6 +167,7 @@
     "src/jit-dual-audio.ts",
     "src/jit-execution-plan.ts",
     "src/jit-failures.ts",
+    "src/jit-head-preparation.ts",
     "src/jit-picture-validation.ts",
     "src/jit-request-queue.ts",
     "src/jit-seek.ts",

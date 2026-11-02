@@ -1,3 +1,4 @@
+import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorInput} from './mpeg2-color-normalization.js';
 import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
@@ -97,14 +98,17 @@ interface Dependencies {
   timing: typeof chooseJitTiming;
   devices: () => Promise<RegisteredDmp[]>;
   discover:typeof discoverClientEndpoints;
+  checkpoints:typeof seekCheckpoints;
+  resolveSeek:typeof resolveJitSeek;
 }
 
 /** Opt-in sources only. Runtime objects are client/resource scoped, never a global transcoder. */
 export function createExperimentalJit(directory: string, trace: JitTrace, overrides: Partial<Dependencies> = {}) {
-  const deps = { inspect: inspectJitMetadata, capability: acquireCapability, createRuntime: createJitServer, timing:chooseJitTiming,
+  const deps = { inspect: inspectJitMetadata, capability: acquireCapability, createRuntime: createJitServer, timing:chooseJitTiming, checkpoints:seekCheckpoints, resolveSeek:resolveJitSeek,
     devices: async () => await readShadowJson<RegisteredDmp[]>(path.join(shadowDirectory(), 'devices.json')) ?? [], ...overrides };
   const automatic=createAutomaticJitClients(directory,trace,async(remote,known=[],diagnostic)=>
     (deps.discover??discoverClientEndpoints)(remote,[...known,...await deps.devices()],diagnostic));
+  const heads=new JitHeadPreparation();
   const selectionLogs=new Map<string,string>();
   const sessions = new Map<string, { key: string; runtime: Runtime }>();
   const preparing = new Set<string>();
@@ -226,6 +230,8 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     async deliver(req: IncomingMessage, res: ServerResponse, entry: ExperimentalEntry) {
       const {began,generation,requestId}=receive(req), remote = await this.client(req), sessionId = `${remote}/${entry.objectId}`;
       let lease:JitRequestLease|undefined;
+      const head=req.method==='HEAD'?heads.acquire(res):undefined;if(req.method==='HEAD'&&!head)return;
+      const preparationSignal=()=>lease?.signal??head?.signal;
       const stage = (name: string, detail: unknown = {}) => trace('EXPERIMENTAL_JIT_STAGE', { sourceId: entry.objectId,client:remote,requestId,generation, stage: name, secondsSinceGet: (performance.now() - began) / 1000, detail });
       stage('GET_RECEIVED', { method: req.method, headers: req.headers });
       try {
@@ -253,8 +259,8 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           lease=requests.begin(remote,generation,requestId,res,limit);if(!lease)return;
           await lease.ready();
         }
-        const check=()=>lease?.check();
-        const inspected = await deps.inspect(directory, entry.fingerprint,lease?.signal);check();
+        const check=()=>{lease?.check();head?.check();};
+        const inspected = await deps.inspect(directory, entry.fingerprint,preparationSignal());check();
         stage('SOURCE_METADATA', { cacheHit: inspected.cacheHit }); stage('CACHE_LOOKUP', { metadata: inspected.cacheHit, cadence: 'incremental at start; fingerprint/policy checkpoint cache on seek' });
         assert.ok(Math.abs(Number(inspected.probe.format.duration) - resource(entry,remote,p)!.durationSeconds) < .001, 'Duration differs from catalog metadata');
         const devices = await deps.devices();check();
@@ -263,7 +269,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         assert.equal(registered.length,1,'Ambiguous or unregistered DMP');
         const device=registered[0],selected=resolveJitClient(p,remote);assert.ok(selected.capability&&selected.profile,'No unique client target');
         assert.ok(!device.deviceId||device.deviceId===selected.capability.deviceId,'Registered UDN differs from Browse identity');
-        const cap = await deps.capability(device, lease?AbortSignal.any([lease.signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000));check();
+        const cap = await deps.capability(device, preparationSignal()?AbortSignal.any([preparationSignal()!,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000));check();
         assert.ok(cap.deviceId===selected.capability.deviceId&&cap.sinkHash===selected.capability.sinkHash&&cap.sinkHash===snapshotHash(cap.sink)&&normalizedIp(cap.remoteIp)===remote&&new URL(cap.controlUrl).href===new URL(selected.capability.controlUrl).href, 'Current capability differs from advertised client binding');
         const advertisedTrial=matchingJitTrial(p.clientTrials,selected.capability,selected.profile);
         assert.ok(!advertisedTrial||matchingJitTrial(p.clientTrials,cap,selected.profile),'Current implementation differs from fingerprint-bound trial');
@@ -287,7 +293,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         if(req.method==='GET')timingPreparing.add(remote);
         const controller=new AbortController(),cancelAnalysis=()=>controller.abort();res.once('close',cancelAnalysis);
         const mpeg2=isMpeg2JitTarget(p.policy.profiles.find(v=>v.id===p.targetProfile)!);const timingMode=mpeg2||receiverCfr?'original':p.timingPolicy??'auto';
-        const chosen=await deps.timing(directory,entry.fingerprint,timing,inspected.probe,timingMode,{cacheOnly:req.method==='HEAD',signal:controller.signal}).finally(()=>{res.off('close',cancelAnalysis);if(req.method==='GET')timingPreparing.delete(remote);});
+        const chosen=await deps.timing(directory,entry.fingerprint,timing,inspected.probe,timingMode,{cacheOnly:false,signal:preparationSignal()?AbortSignal.any([preparationSignal()!,controller.signal]):controller.signal}).finally(()=>{res.off('close',cancelAnalysis);if(req.method==='GET')timingPreparing.delete(remote);});
         check();
         stage('TIMING_POLICY',{...chosen,requestMethod:req.method,selectionFinal:req.method==='GET',requestedMode:timingMode,selectedPolicy:mpeg2?'mpeg2-receiver-cfr-v1':chosen.clock?'quantized-evidence-v1':'original',sourceFingerprint:entry.fingerprint,unknowns:mpeg2?'Separate provisional MPEG-2 CFR target; receiver live JIT/seek unconfirmed':'Inferred reconstruction; unchanged target level and audio clock'});
         if(res.destroyed)return;
@@ -298,10 +304,10 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           if (range.start > 0) {
             const timing = p.policy.profiles.find(v => v.id === p.targetProfile)!.video.value.timing;
             const minimum = minimumRemovalTicks(timing.constraint).minimumTicks;
-            const seek = mpeg2 ? mpeg2Seek(range.start) : await resolveJitSeek(entry.fingerprint.path, await seekCheckpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock), range.start);
+            const seek = mpeg2 ? mpeg2Seek(range.start) : await deps.resolveSeek(entry.fingerprint.path, await deps.checkpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock,preparationSignal(),Math.min(duration,range.start+3)), range.start,preparationSignal());
             actual = Math.min(seek.firstVideoTicks, seek.audioTrimTicks - 1920) / 90000;
           }
-          res.writeHead(200, { 'Content-Type': 'video/vnd.dlna.mpeg-tts', 'Accept-Ranges': 'none', 'contentFeatures.dlna.org': mpeg2?MPEG2_JIT_FEATURES:JIT_FEATURES, 'transferMode.dlna.org': 'Streaming', 'TimeSeekRange.dlna.org': `npt=${Math.max(0, actual).toFixed(6)}-${(range.end ?? duration).toFixed(6)}/${duration.toFixed(6)}` }); res.end(); return;
+          check();res.writeHead(200, { 'Content-Type': 'video/vnd.dlna.mpeg-tts', 'Accept-Ranges': 'none', 'contentFeatures.dlna.org': mpeg2?MPEG2_JIT_FEATURES:JIT_FEATURES, 'transferMode.dlna.org': 'Streaming', 'TimeSeekRange.dlna.org': `npt=${Math.max(0, actual).toFixed(6)}-${(range.end ?? duration).toFixed(6)}/${duration.toFixed(6)}` }); res.end(); return;
         }
         assert.ok(!preparing.has(remote),'Previous runtime preparation not cleaned up');
         preparing.add(remote);
@@ -342,7 +348,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
       } catch (e) {
         trace(res.destroyed ? 'EXPERIMENTAL_JIT_CANCELLED' : 'EXPERIMENTAL_JIT_ERROR', { sourceId: entry.objectId, error: String(e),...(e instanceof JitSeekUnavailableError?{seekRejection:{code:e.code,requested:e.requested,lastPicture:e.lastPicture}}:{}) });
         if (!res.headersSent && !res.destroyed) { res.writeHead(jitSeekFailureStatus(e,typeof req.headers['timeseekrange.dlna.org']==='string'), { 'Content-Length': 0 }); res.end(); } else res.destroy();
-      } finally {lease?.finish();}
+      } finally {lease?.finish();head?.finish();}
     }
   };
 }

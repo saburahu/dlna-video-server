@@ -304,3 +304,22 @@ for(const mpeg2 of [false,true])test(`client trial ${mpeg2?'MPEG-2':'AVC'} adver
  await reader.cancel();for(let i=0;i<100&&active;i++)await new Promise(r=>setTimeout(r,10));assert.equal(active,false);
  assert.deepEqual(f.policy.policy.observations,original.policy.observations,'Trial creates no success observation');
 });
+
+test('HEAD seek preparation is bounded, abortable, warm reusable and capacity limited without an encoder',async t=>{
+ const f=await setup();t.after(()=>fs.rm(f.dir,{recursive:true,force:true}));let active=0,calls=0,aborted=0,hold=false;const bounds:number[]=[];
+ const service=createExperimentalJit(f.dir,()=>{}, {inspect:async(_d,_f,signal)=>{assert.ok(signal);return {cacheHit:true,probe:{format:{duration:'1798.195'}}};},
+ devices:async()=>[{remoteIp:'127.0.0.1',descriptionUrl:'http://test',controlUrl:'http://test',deviceId:'uuid:test'}],capability:async()=>f.policy.capabilities[0],
+ timing:async(_d,source,target,_p,_mode,options)=>{assert.equal(options?.cacheOnly,false);assert.ok(options?.signal);return {version:'test',key:'test',sourceFingerprint:source,targetTimingFingerprint:snapshotHash(JSON.stringify(target)),mode:'original',assessment:{},cacheHit:true};},
+ checkpoints:async(_s,_m,_p,_d,_a,_c,signal,through)=>{assert.ok(signal);bounds.push(through!);calls++;active++;try{if(hold)await new Promise<void>((_r,j)=>signal.addEventListener('abort',()=>{aborted++;j(signal.reason);},{once:true}));return {} as any;}finally{active--;}},
+ resolveSeek:async(_s,_c,requested,signal)=>{signal!.throwIfAborted();return {requested,anchor:{pts:0,index:0},firstVideoTicks:requested*90000,audioTrimTicks:requested*90000,minimumTicks:3000,policyFingerprint:'test',preRollSeconds:0};},
+ createRuntime:async()=>{throw new Error('HEAD must not encode');}});
+ await service.decorate(f.entry,'127.0.0.1');const server=createServer((req,res)=>{void service.deliver(req,res,f.entry);});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));t.after(()=>{server.closeAllConnections();server.close();});const url='http://127.0.0.1:'+(server.address() as {port:number}).port;
+ const head=()=>fetch(url,{method:'HEAD',headers:{'TimeSeekRange.dlna.org':'npt=120-123'}});
+ for(let i=0;i<2;i++){const r=await head();assert.equal(r.status,200);assert.equal(await r.text(),'');assert.match(r.headers.get('timeseekrange.dlna.org')!,/npt=119.978667-123.000000/);}
+ assert.deepEqual(bounds,[123,123]);assert.equal(active,0);
+ const invalid=await fetch(url,{method:'HEAD',headers:{'TimeSeekRange.dlna.org':'npt=9999-'}});assert.equal(invalid.status,416);assert.equal(calls,2);
+ hold=true;const controllers=[new AbortController(),new AbortController()];const pending=controllers.map(c=>fetch(url,{method:'HEAD',headers:{'TimeSeekRange.dlna.org':'npt=120-'},signal:c.signal}).catch(()=>undefined));
+ const wait=async(fn:()=>boolean)=>{const end=Date.now()+3000;while(!fn()){assert.ok(Date.now()<end,'preparation state did not settle');await new Promise(r=>setTimeout(r,5));}};
+ await wait(()=>active===2);assert.equal((await head()).status,409);controllers.forEach(c=>c.abort());await Promise.all(pending);await wait(()=>active===0);assert.equal(aborted,2);
+ hold=false;assert.equal((await head()).status,200);assert.equal(active,0);
+});
