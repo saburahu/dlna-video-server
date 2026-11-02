@@ -38,7 +38,7 @@ const dependencies:Dependencies={
   return p.packets.map((v:any)=>{assert.ok(Number.isSafeInteger(Number(v.pts)));return Number(v.pts)*90;}).sort((a:number,b:number)=>a-b);
  }
 };
-/** GET-only bounded analysis; cache-only HEAD never starts subprocesses.
+/** Bounded timing analysis shared by HEAD and GET; explicit cacheOnly callers never start subprocesses.
  * Cache stores evidence/selection of policy, not a whole-source timestamp JSON. */
 export async function chooseJitTiming(directory:string,source:Fingerprint,targetTiming:unknown,probe:any,mode:JitTimingMode='auto',options:{signal?:AbortSignal;cacheOnly?:boolean;dependencies?:Partial<Dependencies>}={}){
  assert.ok(mode==='auto'||mode==='original'||mode==='quantized-evidence-v1');

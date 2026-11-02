@@ -142,7 +142,7 @@ test('arrival identity survives delayed catalog lookup even after the newest req
  assert.deepEqual(handled,['npt=60-']);
 });
 
-for (const override of [undefined,'auto','quantized-evidence-v1'] as const) test(`timing ${override??'omitted default'} is GET-only, runtime-authorized and rollback-safe`,async t=>{
+for (const override of [undefined,'auto','quantized-evidence-v1'] as const) test(`timing ${override??'omitted default'} shares timing preparation without HEAD encoding and remains rollback-safe`,async t=>{
  const f=await setup();t.after(()=>fs.rm(f.dir,{recursive:true,force:true}));f.policy.timingPolicy=override;await fs.writeFile(path.join(f.dir,'jit.json'),JSON.stringify(f.policy));
  let calls=0,starts=0,stops=0;const choices:any[]=[];const clock={version:'quantized-grid-experiment-v1' as const,originTicks:0,gridNumerator:3003,gridDenominator:2,quantumTicks:90,evidence:'synthetic metadata and bounded sample'};
  const service=createExperimentalJit(f.dir,(_category,detail)=>{const stage=detail as any;if(stage.stage==='TIMING_POLICY')choices.push(stage.detail);}, {inspect:async()=>({cacheHit:true,probe:{format:{duration:'1798.195'}}}),
