@@ -34,6 +34,7 @@
     "docs/DUAL-AUDIO-CAPABILITY.md",
     "docs/FFMPEG.md",
     "docs/FIREWALL.md",
+    "docs/JIT-OUTPUT-VERIFICATION.md",
     "docs/KNOWN-ISSUES.md",
     "docs/LICENSE_POLICY.md",
     "docs/LOGS.md",
@@ -437,6 +438,8 @@
     "tools/install-push-guard.mjs",
     "tools/startup-observer.mjs",
     "tools/verify-dual-audio.mjs",
+    "tools/verify-jit-output.mjs",
+    "tools/verify-jit-output.test.mjs",
     "tools/verify-synthetic.mjs",
     "tsconfig.build.json",
     "tsconfig.json"
