@@ -63,15 +63,36 @@ export async function seekCheckpoints(source:string,minimumTicks:number,policyFi
 }
 export interface JitSeekPlan {requested:number;anchor:SeekCheckpoint;firstVideoTicks:number;audioTrimTicks:number;minimumTicks:number;policyFingerprint:string;preRollSeconds:number;indexFallback?:string;decodeFromStart?:boolean}
 /** An AVI demuxer index seek, even -ss 0, is not equivalent to opening the file.
- * Retain original decoded timestamps when replaying an origin-based timeline.
- * MPEG-2 otherwise keeps its existing accurate seek; only its leading interval
- * before the first observed picture needs origin replay. No guessed seconds. */
-export function aviOriginSeek(seek:JitSeekPlan,format:string|undefined,cache:SeekCache,mpeg2=false):JitSeekPlan {
+ * Retain original decoded timestamps when replaying an origin-based timeline. */
+export function aviOriginSeek(seek:JitSeekPlan,format:string|undefined,cache:SeekCache):JitSeekPlan {
  if(!format?.split(',').includes('avi'))return seek;
  const first=cache.checkpoints[0];if(!first||first.index!==0||first.pts<0)return seek;
- const required=mpeg2?seek.firstVideoTicks<=first.pts:
-  seek.anchor.index===0&&(cache.timestampSource==='decoded'||seek.indexFallback?.startsWith('sequential packet scan'));
+ const required=seek.anchor.index===0&&(cache.timestampSource==='decoded'||seek.indexFallback?.startsWith('sequential packet scan'));
  return required?{...seek,decodeFromStart:true}:seek;
+}
+
+export const MPEG2_AVI_ORIGIN_PROBE_SECONDS = 3;
+
+/** A trim inside the initial picture interval can still require the initial
+ * decode state. Extend origin replay only through the next dependent picture. */
+export async function mpeg2AviOriginSeek(seek: JitSeekPlan, cache: SeekCache, signal?: AbortSignal): Promise<JitSeekPlan> {
+ const first = cache.checkpoints[0];
+ const limit = Math.min(cache.scannedThrough ?? cache.duration, MPEG2_AVI_ORIGIN_PROBE_SECONDS) * 90000;
+ if (!first || first.index !== 0 || first.pts < 0 || first.pts >= limit || seek.firstVideoTicks >= limit) return seek;
+ signal?.throwIfAborted();
+ const replay = {
+  ...seek, anchor: first, decodeFromStart: true, preRollSeconds: seek.firstVideoTicks / 90000,
+  indexFallback: 'AVI origin replay from bounded source evidence',
+ };
+ if (seek.firstVideoTicks <= first.pts) return replay;
+ if (cache.timestampSource !== 'decoded' || !cache.decodedTimeline) return seek;
+ for await (const picture of readPictures(cache.decodedTimeline.path)) {
+  signal?.throwIfAborted();
+  if (picture.index === 0) continue;
+  if (picture.index === 1 && !picture.key && picture.pts < limit && picture.pts >= seek.firstVideoTicks) return replay;
+  break;
+ }
+ return seek;
 }
 /** A valid container NPT need not have a usable video picture. This is an
  * unsupported temporal interval, not an encoder/server failure. Never rewind,

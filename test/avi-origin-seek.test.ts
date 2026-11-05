@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {jitArguments} from '../src/jit-stream.js';
 import {mpeg2JitArguments,mpeg2Seek} from '../src/mpeg2-jit-target.js';
-import {aviOriginSeek,type SeekCache} from '../src/jit-seek.js';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {pictureBytes} from '../src/full-cadence.js';
+import {aviOriginSeek,mpeg2AviOriginSeek,type SeekCache} from '../src/jit-seek.js';
 
 const origin={...mpeg2Seek(.1),anchor:{pts:11261,index:0},decodeFromStart:true};
 test('validated AVI origin replay omits input seek while retaining absolute trim',()=>{
@@ -30,8 +34,25 @@ test('origin replay requires AVI and validated origin evidence, not a filename',
  const seek={...origin,decodeFromStart:undefined};
  assert.equal(aviOriginSeek(seek,'avi',cache).decodeFromStart,true);
  assert.equal(aviOriginSeek(seek,'avi',{...cache,timestampSource:'packet'}),seek);
- assert.equal(aviOriginSeek(seek,'avi',cache,true).decodeFromStart,true);
- const later={...mpeg2Seek(12),decodeFromStart:undefined};
- assert.equal(aviOriginSeek(later,'avi',cache,true),later);
- assert.equal(aviOriginSeek(seek,'avi',{...cache,checkpoints:[]},true),seek);
+});
+
+test('MPEG-2 AVI replays only an evidenced initial picture interval within the prefix budget',async t=>{
+ const dir=await mkdtemp(path.join(tmpdir(),'avi-origin-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'pictures.bin');
+ const pictures=[11261,15015,18769,22523].map((pts,index)=>({pts,index,duration:3754,key:index===0||index===3,retained:true}));
+ await writeFile(file,Buffer.concat(pictures.map(pictureBytes)));
+ const cache:SeekCache={version:'test',fingerprint:{path:'source.avi',size:1,mtimeMs:0},policyFingerprint:'test',minimumTicks:3003,duration:1800,frames:pictures.length,scannedThrough:3,timestampSource:'decoded',checkpoints:[pictures[0],pictures[3]],decodedTimeline:{path:file,size:pictures.length*24,sha256:'test'},origin:'fixture'};
+ assert.equal((await mpeg2AviOriginSeek(mpeg2Seek(.1),cache)).decodeFromStart,true);
+ const boundary=mpeg2Seek(.13);
+ assert.equal((await mpeg2AviOriginSeek(boundary,cache)).decodeFromStart,true);
+ assert.equal(await mpeg2AviOriginSeek(boundary,{...cache,timestampSource:'packet'}),boundary);
+ assert.equal(await mpeg2AviOriginSeek(boundary,{...cache,scannedThrough:.12}),boundary);
+ const laterInFirstGop=mpeg2Seek(.17);
+ assert.equal(await mpeg2AviOriginSeek(laterInFirstGop,cache),laterInFirstGop);
+ const nextGop=mpeg2Seek(.22);
+ assert.equal(await mpeg2AviOriginSeek(nextGop,cache),nextGop);
+ const later=mpeg2Seek(1200);
+ assert.equal(await mpeg2AviOriginSeek(later,{...cache,scannedThrough:1800}),later);
+ await assert.rejects(mpeg2AviOriginSeek(boundary,cache,AbortSignal.abort()),{name:'AbortError'});
 });

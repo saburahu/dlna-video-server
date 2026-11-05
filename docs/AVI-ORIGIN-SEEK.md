@@ -11,11 +11,12 @@ the first checkpoint now marks the seek plan for origin replay. The AVC executor
 omits input `-ss` and keeps its existing absolute picture selection and audio
 trim. Other containers and ordinary indexed seeks keep their existing behavior.
 
-The MPEG-2 executor uses the existing bounded checkpoint service to inspect the
-AVI prefix. Only requests at or before the first observed picture use origin
-replay, with timestamp-preserving decode and the existing requested-position
-trim. Later requests keep the established accurate input seek. This adds a
-bounded prefix preparation cost for AVI seeks; it is not a full-library scan.
+For MPEG-2 AVI seeks inside the three-second preparation budget, the existing
+checkpoint service supplies the initial picture. When the requested trim is
+past that picture, origin replay requires the next decoded picture to be a
+dependent picture at or after the trim. The original timestamps and
+requested-position trim are preserved. Requests outside the budget bypass
+this prefix preparation.
 
 No codec settings, frame selection policy, audio sample compensation, endpoint
 tolerance, stream PID, output format, or recording-TS path changes are made.
