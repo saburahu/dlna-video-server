@@ -20,7 +20,7 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
  a[a.indexOf('-mpegts_copyts')+1]='0';a[a.indexOf('-muxdelay')+1]=String(ENCODE_RECIPE.muxdelay);
  a.splice(a.indexOf('-f'),0,'-map','0:a:0','-c:a','aac','-profile:a','mpeg2_aac_low','-aac_pns','0','-ar','48000','-ac','2','-b:a','192k','-streamid','0:256','-streamid','1:257','-muxrate',String(ENCODE_RECIPE.muxrate),'-output_ts_offset',String(ENCODE_RECIPE.commonShiftTicks/90000-2*ENCODE_RECIPE.muxdelay),'-flush_packets','1');
  if(seek){
-  a.splice(a.indexOf('-i'),0,'-ss',String(Math.max(0,seek.anchor.pts/90000-.001)));
+  if(!seek.decodeFromStart)a.splice(a.indexOf('-i'),0,'-ss',String(Math.max(0,seek.anchor.pts/90000-.001)));
   const seed=seek.anchor.lastRetainedTimestamp,original=a[a.indexOf('-vf')+1];
   a[a.indexOf('-vf')+1]=`select='gte(round(t*90000),${seek.anchor.pts})*if(isnan(prev_selected_t),${seed===undefined?'1':`gte(round(t*90000)-${seed},${minimumTicks})`},gte(round(t*90000)-round(prev_selected_t*90000),${minimumTicks}))',select='gte(round(t*90000),${seek.firstVideoTicks})',`+original.slice(original.indexOf("',")+2);
   a.splice(a.indexOf('-f'),0,'-af',`atrim=start=${seek.audioTrimTicks/90000}`);

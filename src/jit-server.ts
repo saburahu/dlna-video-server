@@ -23,7 +23,7 @@ import {jitEncoderCancellation,waitJitDrain} from './jit-cancellation.js';
 import {JitRequestQueue} from './jit-request-queue.js';
 import assert from 'node:assert/strict';import {promises as fs} from 'node:fs';import path from 'node:path';import {spawn} from 'node:child_process';import {createServer,type IncomingMessage,type ServerResponse} from 'node:http';import {randomUUID} from 'node:crypto';
 import {ffmpeg,ffprobe,execute,ENCODE_RECIPE} from './prepare-executor.js';import {decidePlayback} from './playback-decision.js';import {minimumRemovalTicks} from './cadence-normalization.js';import {acquireCapability,sourceFromProbe,shadowDirectory,type RegisteredDmp} from './playback-shadow-store.js';import type {ArtifactVerification} from './verified-artifact.js';import {DiagnosticLog} from './diagnostic-log.js';import {jitArguments,tsPackets,normalizeJitAudio,liveTts,jpBlocks,startupBlocks,newJitStats} from './jit-stream.js';
-import {seekCheckpoints,resolveJitSeek,JitSeekUnavailableError,jitSeekFailureStatus,type JitSeekPlan} from './jit-seek.js';
+import {seekCheckpoints,resolveJitSeek,aviOriginSeek,JitSeekUnavailableError,jitSeekFailureStatus,type JitSeekPlan} from './jit-seek.js';
 import {snapshotHash} from './playback-shadow.js';
 import {parseTimeSeek,timeSeekErrorStatus} from './time-seek.js';
 import {detectCapabilities} from './transcode-capabilities.js';import {prepareBackend} from './prepare-executor.js';
@@ -72,8 +72,12 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
    const cache=await checkpoint(preparation.signal,Math.min(duration,requested+3)),sourceSeek=await resolveJitSeek(config.source,cache,requested,preparation.signal);
    seek={...seek,anchor:sourceSeek.anchor,preRollSeconds:seek.firstVideoTicks/90000-sourceSeek.anchor.pts/90000,indexFallback:sourceSeek.indexFallback??'Validated source keyframe pre-roll for packet-dependent WMA decoding'};
    log('SEEK_STATE',{seek,cacheOrigin:cache.origin,checkpoints:cache.checkpoints.length,stateResolutionSeconds:(performance.now()-begin)/1000});
+  }else if(metadata.format?.format_name?.split(',').includes('avi')){
+   const cache=await checkpoint(preparation.signal,Math.min(duration,3));
+   seek=aviOriginSeek(seek,metadata.format.format_name,cache,true);
+   log('SEEK_STATE',{seek,cacheOrigin:cache.origin,checkpoints:cache.checkpoints.length,stateResolutionSeconds:(performance.now()-begin)/1000});
   }else log('SEEK_STATE',{seek,cacheOrigin:'MPEG-2 CFR grid; accurate decoder seek',checkpoints:0});
- }if(requested>0&&!mpeg2){log('SEEK_STATE_PREPARATION',{requestId,requested,sourceFingerprint:reference.sourceFingerprint});const cache=await checkpoint(preparation.signal,Math.min(duration,requested+3));seek=await resolveJitSeek(config.source,cache,requested,preparation.signal);log('SEEK_STATE',{seek,cacheOrigin:cache.origin,checkpoints:cache.checkpoints.length,stateResolutionSeconds:(performance.now()-begin)/1000});}
+ }if(requested>0&&!mpeg2){log('SEEK_STATE_PREPARATION',{requestId,requested,sourceFingerprint:reference.sourceFingerprint});const cache=await checkpoint(preparation.signal,Math.min(duration,requested+3));seek=aviOriginSeek(await resolveJitSeek(config.source,cache,requested,preparation.signal),metadata.format?.format_name,cache);log('SEEK_STATE',{seek,cacheOrigin:cache.origin,checkpoints:cache.checkpoints.length,stateResolutionSeconds:(performance.now()-begin)/1000});}
  if(res.destroyed)throw new Error('Seek cancelled during state resolution');
  const actual=seek?Math.min(seek.firstVideoTicks,seek.audioTrimTicks-1920)/90000:0;
  const responseHeaders={...headers,'TimeSeekRange.dlna.org':`npt=${Math.max(0,actual).toFixed(6)}-${(jitDeliveryEnd(config,duration,end)).toFixed(6)}/${duration.toFixed(6)}`};

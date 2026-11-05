@@ -61,7 +61,18 @@ export async function seekCheckpoints(source:string,minimumTicks:number,policyFi
  if((result.scannedThrough??result.duration)<Math.min(result.duration,throughSeconds??result.duration))return seekCheckpoints(source,minimumTicks,policyFingerprint,directory,analysisDirectory,experimentalClock,signal,throughSeconds);
  return result;
 }
-export interface JitSeekPlan {requested:number;anchor:SeekCheckpoint;firstVideoTicks:number;audioTrimTicks:number;minimumTicks:number;policyFingerprint:string;preRollSeconds:number;indexFallback?:string}
+export interface JitSeekPlan {requested:number;anchor:SeekCheckpoint;firstVideoTicks:number;audioTrimTicks:number;minimumTicks:number;policyFingerprint:string;preRollSeconds:number;indexFallback?:string;decodeFromStart?:boolean}
+/** An AVI demuxer index seek, even -ss 0, is not equivalent to opening the file.
+ * Retain original decoded timestamps when replaying an origin-based timeline.
+ * MPEG-2 otherwise keeps its existing accurate seek; only its leading interval
+ * before the first observed picture needs origin replay. No guessed seconds. */
+export function aviOriginSeek(seek:JitSeekPlan,format:string|undefined,cache:SeekCache,mpeg2=false):JitSeekPlan {
+ if(!format?.split(',').includes('avi'))return seek;
+ const first=cache.checkpoints[0];if(!first||first.index!==0||first.pts<0)return seek;
+ const required=mpeg2?seek.firstVideoTicks<=first.pts:
+  seek.anchor.index===0&&(cache.timestampSource==='decoded'||seek.indexFallback?.startsWith('sequential packet scan'));
+ return required?{...seek,decodeFromStart:true}:seek;
+}
 /** A valid container NPT need not have a usable video picture. This is an
  * unsupported temporal interval, not an encoder/server failure. Never rewind,
  * duplicate the last picture, or infer display duration from nominal fps. */

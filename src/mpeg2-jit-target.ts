@@ -29,8 +29,8 @@ export function mpeg2Seek(requested:number):JitSeekPlan {const first=Math.ceil(r
 export function mpeg2JitArguments(source:string,end:number,transforms:{deinterlace?:boolean;reconcileAudioTimeline?:boolean;sourceAudioCodec?:string}={},seek?:JitSeekPlan){
  assert.ok(Number.isFinite(end)&&end>0);
  const start=seek?seek.firstVideoTicks/90000:0;assert.ok(end>start);
- const preroll=!!seek&&/^wma/.test(transforms.sourceAudioCodec??''),inputStart=preroll?Math.max(0,seek!.anchor.pts/90000-.001):start;
- return ['-hide_banner','-nostdin','-v','info',...(preroll?['-copyts']:[]),...(seek?['-ss',String(inputStart)]:[]),'-i',source,'-t',String(end-start),'-map','0:v:0','-map','0:a:0','-map_metadata','-1','-map_chapters','-1',
+ const preroll=!!seek&&(/^wma/.test(transforms.sourceAudioCodec??'')||seek.decodeFromStart),inputStart=preroll?Math.max(0,seek!.anchor.pts/90000-.001):start;
+ return ['-hide_banner','-nostdin','-v','info',...(preroll?['-copyts']:[]),...(seek&&!seek.decodeFromStart?['-ss',String(inputStart)]:[]),'-i',source,'-t',String(end-start),'-map','0:v:0','-map','0:a:0','-map_metadata','-1','-map_chapters','-1',
  '-vf','showinfo=checksum=0,'+(preroll?`trim=start=${start},setpts=PTS-${seek!.firstVideoTicks}/(90000*TB),`:'')+(transforms.deinterlace?'bwdif=mode=send_frame:parity=auto:deint=all,':'')+MPEG2_DISPLAY_FIT+',scale=1440:1080,setsar=4/3,fps=30000/1001'+(seek?':start_time=0':'')+',setfield=tff,format=yuv420p',
  '-c:v','mpeg2video','-profile:v','4','-level:v','4','-flags','+ilme+ildct','-top','1','-b:v','8000000','-maxrate:v','10000000','-bufsize:v','9781248','-g','15','-bf','2','-sc_threshold','1000000000','-threads','4',
  '-af',(preroll?`atrim=start=${start},asetpts=PTS-${seek!.firstVideoTicks}/(90000*TB),`:'')+`aresample=48000${transforms.reconcileAudioTimeline?':async=1':''},aformat=channel_layouts=stereo,asettb=1/48000,ashowinfo,asetpts=STARTPTS+N`,'-c:a','aac','-profile:a','mpeg2_aac_low','-aac_pns','0','-ar','48000','-ac','2','-b:a','192k',
