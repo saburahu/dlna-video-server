@@ -1,3 +1,4 @@
+import {AAC_ORIGIN_FILTER} from './mp4-aac-origin.js';
 import {COMPATIBLE_CONTAINER_CFR} from './compatible-container-cfr.js';
 import {receiverCfrFirstTick,type ReceiverCfr} from './receiver-cfr-trial.js';
 import assert from 'node:assert/strict';
@@ -12,7 +13,7 @@ const require=createRequire(import.meta.url);
 const Packet=require('aribts/lib/packet') as new(b:Buffer)=>{decode():{PID:number;payload_unit_start_indicator:number;data_byte?:Buffer}};
 export interface JitStats {packets:number;audioFrames:number;videoPictures:number;pcrIntervals:number;maxPcrMs:number;ttsWraps:number;firstPcr?:number;lastPcr?:number;firstVideoPts?:number;lastVideoPts?:number;firstAudioPts?:number;lastAudioPts?:number;lastAudioFramePts?:number;minVideoDelta?:number;maxHeldBytes:number}
 export const newJitStats=():JitStats=>({packets:0,audioFrames:0,videoPictures:0,pcrIntervals:0,maxPcrMs:0,ttsWraps:0,maxHeldBytes:0});
-export interface JitSourceTransforms {deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;receiverCfr?:ReceiverCfr}
+export interface JitSourceTransforms {deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
 export function jitArguments(source:string,minimumTicks:number,seconds:number,seek?:JitSeekPlan,clock?:QuantizedTimingPolicy,encoderNominalRate?:string,transforms:JitSourceTransforms={}){
  assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0&&seconds>0&&Number.isFinite(seconds));
  const a=negativeControlVideoArguments(source,'pipe:1',1,seconds);a.splice(a.indexOf('-frames:v'),2);a.splice(a.indexOf('-an'),1);
@@ -31,6 +32,11 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
  const audioClock=transforms.reconcileAudioTimeline?'aresample=48000:async=1,aformat=channel_layouts=stereo,asettb=1/48000,ashowinfo,asetpts=STARTPTS+N':(transforms.resample||transforms.channelMix?'aresample=48000,aformat=channel_layouts=stereo,':'')+'asettb=1/48000,ashowinfo,asetpts=STARTPTS+N';
  if(a.includes('-af'))a[a.indexOf('-af')+1]+=','+audioClock;
  else a.splice(a.indexOf('-f'),0,'-af',audioClock);
+ if(transforms.repairMp4AacOrigin&&(!seek||seek.decodeFromStart)){
+  assert.ok(!transforms.reconcileAudioTimeline&&!transforms.resample&&!transforms.channelMix);
+  const af=a.indexOf('-af')+1;
+  a[af]=AAC_ORIGIN_FILTER+','+a[af];
+ }
  if(clock){
   // Anchor gate uses original source PTS; selection/seed uses reconstructed PTS.
   // trim closes the VIDEO branch on the original endpoint; select alone would

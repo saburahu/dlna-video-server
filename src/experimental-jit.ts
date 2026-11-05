@@ -23,6 +23,7 @@ import type { ExperimentalEntry } from './experimental-catalog.js';
 import { matchingFingerprint, snapshotHash, type Fingerprint, type ShadowPolicy, type CapabilitySnapshot } from './playback-shadow.js';
 import { readShadowJson, saveShadowJson, shadowDirectory, acquireCapability, type RegisteredDmp } from './playback-shadow-store.js';
 import { execute, ffprobe,ffmpeg } from './prepare-executor.js';
+import {inspectMp4AacOrigin,mp4AacOriginCandidate,MP4_AAC_ORIGIN} from './mp4-aac-origin.js';
 import { createJitServer, JIT_FEATURES, JIT_PROTOCOL } from './jit-server.js';
 import { minimumRemovalTicks } from './cadence-normalization.js';
 import { seekCheckpoints, resolveJitSeek, JitSeekUnavailableError, jitSeekFailureStatus } from './jit-seek.js';
@@ -81,6 +82,26 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
     const result=await execute(ffmpeg(),['-nostdin','-hide_banner','-loglevel','info','-probesize','4194304','-analyzeduration','2000000','-i',fingerprint.path,'-map','0:v:0','-c:v','copy','-bsf:v','trace_headers','-frames:v','1','-f','null','-'],{windowsHide:true,timeout:30000,maxBuffer:1048576,signal});
     probe.inputPictureStructure=hevcFrameSequence(result.stderr);
     probe.inputPictureStructureEvidence={status:'stream-header',reference:'HEVC SPS field_seq_flag / frame_field_info_present_flag; no decode',scope:'coded picture structure; source scan remains unknown'};headerProbe=true;
+  }
+  if(mp4AacOriginCandidate(probe)){
+    const binaries=[ffmpeg(),ffprobe()];
+    const versions=await Promise.all(binaries.map(async file=>{
+      // A bare PATH lookup is validated again by each process.
+      const stat=path.isAbsolute(file)?await fs.stat(file).catch(()=>undefined):undefined;
+      return stat?[file,stat.size,stat.mtimeMs]:undefined;
+    }));
+    const toolKey=versions.every(Boolean)?snapshotHash(JSON.stringify(versions)):undefined;
+    if(!toolKey||probe.mp4AacOriginTool!==toolKey){
+      try{
+        probe.mp4AacOrigin=await inspectMp4AacOrigin(fingerprint.path,signal)?MP4_AAC_ORIGIN:null;
+        probe.mp4AacOriginTool=toolKey;
+        headerProbe=true;
+      }catch(error){
+        signal?.throwIfAborted();
+        probe.mp4AacOrigin=undefined;
+        probe.mp4AacOriginTool=undefined;
+      }
+    }
   }
   assert.ok(Number(probe.format?.duration) > 0);
   const after = await fs.stat(fingerprint.path);

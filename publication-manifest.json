@@ -190,6 +190,7 @@
     "src/media-catalog-index.ts",
     "src/mpeg-ts-trial.ts",
     "src/mpeg2-color-normalization.ts",
+    "src/mp4-aac-origin.ts",
     "src/mpeg2-input-scope.ts",
     "src/mpeg2-jit-target.ts",
     "src/mpeg2-trial-settings.ts",
