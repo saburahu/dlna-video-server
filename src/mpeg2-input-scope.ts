@@ -1,4 +1,5 @@
 import {mpeg2ColorInput} from './mpeg2-color-normalization.js';
+import {containerAacPair,MKV_H264_AUDIO_PAIR} from './container-aac-pair.js';
 const incompleteCatalogColor=(p:any)=>(p?.colorMetadataVersion!==undefined&&p.colorMetadataVersion<2&&p.streams?.some((s:any)=>s.codec_type==='video'&&(s.codec_name==='h264'&&String(p.format?.format_name??'').split(',').includes('mp4')||s.codec_name==='hevc'&&String(p.format?.format_name??'').split(',').includes('matroska'))));
 const unsupportedHdr=(p:any)=>p?.streams?.filter((s:any)=>s.codec_type==='video').some((v:any)=>['smpte2084','arib-std-b67'].includes(v.color_transfer)||v.color_primaries==='bt2020'||['bt2020nc','bt2020c'].includes(v.color_space)||v.side_data_list?.some((d:any)=>/mastering display|content light|dovi|hdr10/i.test(String(d.side_data_type))));
 export function mpeg2UnsafeInput(p:any){const v=p?.streams?.find((s:any)=>s.codec_type==='video');return v?.pix_fmt==='yuvj420p'||v?.color_range==='pc'||[v?.color_space,v?.color_transfer,v?.color_primaries].includes('smpte240m');}
@@ -15,6 +16,7 @@ export function mpeg2InputEligibility(p:any){
  if(v.pix_fmt!=='yuv420p'||![v.width,v.height].every(Number.isSafeInteger)||v.width<=0||v.width>1920||v.height<=0||v.height>1080)return no('mpeg2-pixel-or-dimension-unverified');
  const start=Number(v.start_time??p.format.start_time),[tn,td]=String(v.time_base).split('/').map(Number);if(!Number.isFinite(start)||start<0||start>=duration||!(tn>0&&td>0))return no('mpeg2-video-timebase-or-start-unverified');
  const rate=v.avg_frame_rate==='0/0'||!v.avg_frame_rate?v.r_frame_rate:v.avg_frame_rate,[n,d]=String(rate).split('/').map(Number);if(!Number.isFinite(n/d)||n/d<1||n/d>60)return no('mpeg2-source-cadence-unverified');
+ if(formats.includes('matroska')&&v.codec_name==='h264'&&containerAacPair(p)?.version===MKV_H264_AUDIO_PAIR)return {eligible:true,legacy:false,reason:'bounded-mpeg2-h264-matroska-audio-pair'};
  if(!audio.every((a:any)=>['aac','mp3','wmav2','wmapro','ac3'].includes(a.codec_name)&&[44100,48000].includes(Number(a.sample_rate))&&[1,2,6].includes(a.channels)&&Number.isFinite(Number(a.start_time))))return no('mpeg2-audio-input-unverified');
  const modern=(formats.includes('mp4')&&v.codec_name==='h264'&&['Main','High'].includes(v.profile)&&Number(v.level)>0&&Number(v.level)<=41||formats.includes('matroska')&&v.codec_name==='hevc'&&v.profile==='Main')&&(v.field_order==='progressive'||['unknown',undefined].includes(v.field_order)&&p.inputPictureStructure==='frame-sequence');
  if(modern&&audio.every((a:any)=>a.codec_name==='aac'&&a.channels===2&&Number(a.sample_rate)===48000))return {eligible:true,legacy:false,reason:'bounded-established-mpeg2-modern-input'};

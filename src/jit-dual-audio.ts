@@ -2,7 +2,7 @@ import {automaticDualAudioPermission} from './receiver-playback-profile.js';
 import assert from 'node:assert/strict';
 import {snapshotHash,type CapabilitySnapshot,type Fingerprint} from './playback-shadow.js';
 import {JitAudioClock} from './jit-audio-clock.js';
-import {containerAacPair} from './container-aac-pair.js';
+import {containerAacPair,MKV_H264_AUDIO_PAIR} from './container-aac-pair.js';
 import {aacPairAuditArguments} from './aac-pair-audit.js';
 
 /** Explicit individual/source overrides. Automatic technical profiles are separate. */
@@ -16,7 +16,7 @@ export interface DualAudioPermission {
   h264AviCfrRequired?:readonly Fingerprint[]};
 }
 export interface DualAudioPlan {
- version:'wmv3-two-wmapro-48k-stereo-v1'|'wmv3-two-wmav2-48k-stereo-v1'|'avi-h264-two-mp3-48k-stereo-v1'|'mp4-h264-two-aaclc-48k-stereo-v1'|'mkv-hevc-two-aaclc-48k-stereo-v1';targetProfile:string;mpeg2:boolean;
+ version:'wmv3-two-wmapro-48k-stereo-v1'|'wmv3-two-wmav2-48k-stereo-v1'|'avi-h264-two-mp3-48k-stereo-v1'|NonNullable<ReturnType<typeof containerAacPair>>['version'];targetProfile:string;mpeg2:boolean;
  sourceSignature:string;audioIndices:number[];audioPids:number[];
 }
 export function selectDualAudio(permissions:readonly DualAudioPermission[]|undefined,cap:CapabilitySnapshot|undefined,probe:any,targetProfile:string,mpeg2:boolean,bound:boolean,fingerprint?:Fingerprint,receiverCfr?:string,mpeg2Trial=false){
@@ -89,8 +89,8 @@ export function dualAudioBinding(binding:string|undefined,plan:DualAudioPlan|und
  * commentary role is inferred. Retain the tested und/und descriptors. */
 export function withDualAudioArguments(original:readonly string[],plan:DualAudioPlan){
  if(plan.version.includes('aaclc')){
-  assert.ok(['mp4-h264-two-aaclc-48k-stereo-v1','mkv-hevc-two-aaclc-48k-stereo-v1'].includes(plan.version));assert.equal(plan.audioIndices.length,2);assert.deepEqual(plan.audioPids,plan.mpeg2?[321,322]:[257,258]);
-  return aacPairAuditArguments(original,plan.audioPids[1]);
+  assert.equal(plan.audioIndices.length,2);assert.deepEqual(plan.audioPids,plan.mpeg2?[321,322]:[257,258]);
+  return aacPairAuditArguments(original,plan.audioPids[1],plan.version===MKV_H264_AUDIO_PAIR?plan.audioIndices:undefined);
  }
  assert.ok(['wmv3-two-wmapro-48k-stereo-v1','wmv3-two-wmav2-48k-stereo-v1','avi-h264-two-mp3-48k-stereo-v1'].includes(plan.version));assert.equal(plan.audioIndices.length,2);assert.deepEqual(plan.audioPids,plan.mpeg2?[321,322]:[257,258]);
  const args=[...original],vf=args[args.indexOf('-vf')+1],af=args[args.indexOf('-af')+1];assert.ok(vf&&af&&af.includes('ashowinfo'));assert.ok(args.includes('0:v:0')&&args.includes('0:a:0'));

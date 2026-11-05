@@ -25,11 +25,11 @@ export class AacPipeAudit {
  summary(){this.finish();this.digest??=this.hashes.digest('hex');return {frames:this.clock.frames,samples:this.clock.samples,pcmBytes:this.bytes,firstHash:this.firstHash,lastHash:this.lastHash,contentDigest:this.digest};}
 }
 
-export function aacPairAuditArguments(original:readonly string[],secondPid:number){
+export function aacPairAuditArguments(original:readonly string[],secondPid:number,sourceIndices?:readonly number[]){
  const args=[...original],af=args[args.indexOf('-af')+1];assert.ok(af.includes('ashowinfo,asetpts=STARTPTS+N'));
  args.splice(args.indexOf('-af'),2);args[args.indexOf('0:a:0')]='[jit_audio_0]';args.splice(args.indexOf('[jit_audio_0]')+1,0,'-map','[jit_audio_1]');
  const [before,after]=af.split('ashowinfo,');assert.equal(after,'asetpts=STARTPTS+N');
- const graphs=[0,1].map(i=>`[0:a:${i}]${before}asplit=2[encode_${i}][audit_${i}];[encode_${i}]${after}[jit_audio_${i}]`);
+ const graphs=[0,1].map(i=>`[0:${sourceIndices?sourceIndices[i]:'a:'+i}]${before}asplit=2[encode_${i}][audit_${i}];[encode_${i}]${after}[jit_audio_${i}]`);
  args.splice(args.indexOf('-f'),0,'-filter_complex_threads','1',...graphs.flatMap(g=>['-filter_complex',g]),'-streamid',`2:${secondPid}`,'-metadata:s:a:0','language=und','-metadata:s:a:1','language=und');
  const limit=args[args.indexOf('-t')+1];assert.ok(Number(limit)>0);
  for(const i of [0,1])args.push('-map',`[audit_${i}]`,'-t',limit,'-c:a','pcm_f32le','-ar','48000','-ac','2','-enc_time_base:a','1/48000','-avoid_negative_ts','disabled','-f','framehash','-hash','sha256',`pipe:${i+3}`);
