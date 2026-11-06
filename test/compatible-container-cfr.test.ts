@@ -41,27 +41,10 @@ test('source interval/concealment is recorded; actual timeline/decode failures s
  const x=new AutomaticCfrInputAudit();assert.throws(()=>x.push(f(0,0).replace('i:P','i:T')));
  const y=new AutomaticCfrInputAudit();y.push('error while decoding');assert.throws(()=>y.push(f(0,0)));
 });
-import { boundedMp4CfrCandidate, verifyMp4CfrPacketCadence } from '../src/compatible-container-cfr.js';
 
-test('new cadence is selected only for the observed TV model and verified packet timing',()=>{
- const p=structuredClone(b), v=p.streams[0];
- Object.assign(v,{r_frame_rate:'120/1',avg_frame_rate:'49/2',time_base:'1/120000',start_time:'0.000000',nb_frames:'4'});
- assert.equal(boundedMp4CfrCandidate(p),true);
- const packets=[
-  {pts:0,dts:-9000,flags:'K__'},{pts:9009,dts:-5000,flags:'___'},{pts:5005,dts:0,flags:'___'},{pts:14014,dts:5005,flags:'___'},
- ];
- assert.equal(verifyMp4CfrPacketCadence(packets,4,'1/120000',19019),true);
- assert.equal(verifyMp4CfrPacketCadence(packets,4,'1/120000',14015),false);
- assert.equal(verifyMp4CfrPacketCadence(packets,5,'1/120000',19019),false);
- assert.equal(verifyMp4CfrPacketCadence(packets.map((a,i)=>i===2?{...a,pts:751}:a),4,'1/120000',19019),false);
- assert.equal(verifyMp4CfrPacketCadence(packets.map((a,i)=>i===2?{...a,pts:0}:a),4,'1/120000',19019),false);
- assert.equal(verifyMp4CfrPacketCadence(packets.map((a,i)=>i===2?{...a,dts:-9000}:a),4,'1/120000',19019),false);
- assert.equal(verifyMp4CfrPacketCadence(packets.map((a,i)=>i===3?{...a,pts:54054}:a),4,'1/120000',19019),false);
- assert.equal(automaticReceiverCfr(cap(false,'55X9900R'),p,true),undefined);
+test('retired full-file cadence verdict cannot authorize legacy playback',()=>{
+ const p=structuredClone(b);
+ Object.assign(p.streams[0],{avg_frame_rate:'49/2',r_frame_rate:'120/1'});
  p.mp4CfrCadence='packet-grid-v1';
- assert.equal(automaticReceiverCfr(cap(false,'55X9900R'),p,true),COMPATIBLE_CONTAINER_CFR);
- assert.equal(automaticReceiverCfr(cap(false,'65X9900R'),p,true),undefined);
- assert.equal(automaticReceiverCfr(cap(false,'55X9900R'),p,false),undefined);
- assert.equal(automaticReceiverCfr({...cap(false,'55X9900R'),origin:'cached-read'},p,true),undefined);
- v.field_order='unknown';assert.equal(automaticReceiverCfr(cap(false,'55X9900R'),p,true),undefined);
+ assert.equal(automaticReceiverCfr(cap(false,'55X9900R'),p,true),undefined);
 });

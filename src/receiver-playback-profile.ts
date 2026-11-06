@@ -1,4 +1,4 @@
-import {compatibleContainerCfrInput,COMPATIBLE_CONTAINER_CFR,boundedMp4CfrCandidate,MP4_CFR_PACKET_GRID} from './compatible-container-cfr.js';
+import {compatibleContainerCfrInput,COMPATIBLE_CONTAINER_CFR} from './compatible-container-cfr.js';
 import {endpointFamilyFeatures,classifyClientFamily} from './client-family.js';
 import type {CapabilitySnapshot} from './playback-shadow.js';
 import type {DualAudioPermission} from './jit-dual-audio.js';
@@ -10,12 +10,10 @@ export interface ReceiverPlaybackProfile {
  version:typeof RECEIVER_PLAYBACK_VERSION;
  id:'regza-intel-server-cfr-v1'|'regza-intel-renderer-vfr-v1';
  evidence:readonly string[];
- observedModel?:'55X9900R';
  verification:'inferred-compatibility-not-individual-test';
 }
 /** Current description + implementation + role + CM response, without a model/UDN
- * list for the shared profile. Record the measured model separately for
- * the narrower automatic MP4 expansion. A DMS Source is not a decoder Sink.
+ * list. A DMS Source advertisement is never treated as a decoder Sink.
  * This is an empirical compatibility inference, not normative codec proof. */
 export function receiverPlaybackProfile(xml:string,servers:readonly string[],sink:string):ReceiverPlaybackProfile|undefined {
  const manufacturer=/<(?:\w+:)?manufacturer>([^<]*)</i.exec(xml)?.[1]?.trim()??'';
@@ -29,8 +27,7 @@ export function receiverPlaybackProfile(xml:string,servers:readonly string[],sin
  const service=(s:string)=>f.services.includes('urn:schemas-upnp-org:service:'+s+':1');
  const role=(s:string)=>f.roles.includes('urn:schemas-upnp-org:device:'+s+':1');
  const evidence=['current-description-regza-vendor','current-description-television-class','intel-stack-and-cm-service-layout','current-get-protocol-info'];
- const model=/<(?:\w+:)?modelName>([^<]*)</i.exec(xml)?.[1]?.trim();
- if(role('MediaServer')&&!role('MediaRenderer')&&service('ContentDirectory')&&service('ConnectionManager')&&sink.trim()==='')return {version:RECEIVER_PLAYBACK_VERSION,id:'regza-intel-server-cfr-v1',...(model==='55X9900R'?{observedModel:model}:{}),evidence:[...evidence,'server-only-role','empty-sink-is-not-codec-proof'],verification:'inferred-compatibility-not-individual-test'};
+ if(role('MediaServer')&&!role('MediaRenderer')&&service('ContentDirectory')&&service('ConnectionManager')&&sink.trim()==='')return {version:RECEIVER_PLAYBACK_VERSION,id:'regza-intel-server-cfr-v1',evidence:[...evidence,'server-only-role','empty-sink-is-not-codec-proof'],verification:'inferred-compatibility-not-individual-test'};
  if(role('MediaRenderer')&&!role('MediaServer')&&service('ConnectionManager')&&service('AVTransport')&&service('RenderingControl')&&sink.split(',').some(s=>/^http-get:\*:(?:video\/vnd\.dlna\.mpeg-tts|video\/mpeg):/.test(s)&&/(?:^|;)DLNA\.ORG_PN=AVC_TS_JP_AAC_T(?:;|$)/.test(s.split(':').slice(3).join(':'))))return {version:RECEIVER_PLAYBACK_VERSION,id:'regza-intel-renderer-vfr-v1',evidence:[...evidence,'renderer-avtransport-renderingcontrol','sink-avc-ts-jp-aac'],verification:'inferred-compatibility-not-individual-test'};
 }
 export function automaticDualAudioPermission(cap:CapabilitySnapshot|undefined,target:string,mpeg2:boolean,mpeg2Trial=false):DualAudioPermission|undefined {
@@ -43,7 +40,6 @@ export function automaticDualAudioPermission(cap:CapabilitySnapshot|undefined,ta
 export function automaticReceiverCfr(cap:CapabilitySnapshot|undefined,p:any,avc:boolean):ReceiverCfr|undefined {
  if(!avc||cap?.playbackProfile?.version!==RECEIVER_PLAYBACK_VERSION||cap.playbackProfile.id!=='regza-intel-server-cfr-v1'||cap.implementation?.family!=='intel-upnp-layout')return;
  if(compatibleContainerCfrInput(p))return COMPATIBLE_CONTAINER_CFR;
- if(cap.origin==='current-read'&&cap.playbackProfile.observedModel==='55X9900R'&&p?.mp4CfrCadence===MP4_CFR_PACKET_GRID&&boundedMp4CfrCandidate(p))return COMPATIBLE_CONTAINER_CFR;
  const videos=p?.streams?.filter((s:any)=>s.codec_type==='video')??[],v=videos[0],audios=p?.streams?.filter((s:any)=>s.codec_type==='audio')??[];
  if(videos.length!==1||!(v.width>0&&v.width<=720&&v.height>0&&v.height<=576)||v.pix_fmt!=='yuv420p'||!['progressive','unknown',undefined].includes(v.field_order)||!audios.length||audios.length>2)return;
  const rate=v.avg_frame_rate==='0/0'||v.avg_frame_rate===undefined?v.r_frame_rate:v.avg_frame_rate;

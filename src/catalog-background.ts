@@ -6,8 +6,6 @@ import {stat} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {openMediaIndex,type MediaIndex} from './media-catalog-index.js';
 import {inspectJitMetadata} from './experimental-jit.js';
-import {execute,ffprobe} from './prepare-executor.js';
-import {boundedMp4CfrCandidate,compatibleContainerCfrInput,MP4_CFR_BYTE_LIMIT,MP4_CFR_PACKET_GRID,verifyMp4CfrPacketCadence} from './compatible-container-cfr.js';
 import {readShadowJson,saveShadowJson} from './playback-shadow-store.js';
 import {DiagnosticLog} from './diagnostic-log.js';
 import {sourcePathKey,type RecordingInventory} from './library-discovery.js';
@@ -16,8 +14,8 @@ export interface AutomaticCatalogPolicy {enabled:boolean;scanIntervalMs?:number;
 export const DEFAULT_SCAN_INTERVAL_MS=30*60*1000;
 export interface RecordingScanState {file:string;size:number;mtimeMs:number}
 export function compactCatalogProbe(probe:any){
- const fields=['index','codec_type','codec_name','profile','level','coded_width','coded_height','width','height','pix_fmt','field_order','channels','channel_layout','sample_rate','time_base','r_frame_rate','avg_frame_rate','nb_frames','start_time','duration','tags','disposition','sample_aspect_ratio','display_aspect_ratio','bits_per_raw_sample','color_range','color_space','color_transfer','color_primaries','side_data_list'];
- return {colorMetadataVersion:2,mp4CfrCadence:probe.mp4CfrCadence,...(sourceProtection(probe)?{protection:sourceProtection(probe)}:{}),format:{duration:probe.format?.duration,format_name:probe.format?.format_name,start_time:probe.format?.start_time},executionDecoders:probe.executionDecoders,inputPictureStructure:probe.inputPictureStructure,inputPictureStructureEvidence:probe.inputPictureStructureEvidence,streams:(probe.streams??[]).map((s:any)=>Object.fromEntries(fields.filter(k=>s[k]!==undefined).map(k=>[k,s[k]])))};
+ const fields=['index','codec_type','codec_name','profile','level','coded_width','coded_height','width','height','pix_fmt','field_order','channels','channel_layout','sample_rate','time_base','r_frame_rate','avg_frame_rate','start_time','duration','tags','disposition','sample_aspect_ratio','display_aspect_ratio','bits_per_raw_sample','color_range','color_space','color_transfer','color_primaries','side_data_list'];
+ return {colorMetadataVersion:2,...(sourceProtection(probe)?{protection:sourceProtection(probe)}:{}),format:{duration:probe.format?.duration,format_name:probe.format?.format_name,start_time:probe.format?.start_time},executionDecoders:probe.executionDecoders,inputPictureStructure:probe.inputPictureStructure,inputPictureStructureEvidence:probe.inputPictureStructureEvidence,streams:(probe.streams??[]).map((s:any)=>Object.fromEntries(fields.filter(k=>s[k]!==undefined).map(k=>[k,s[k]])))};
 }
 /** Independent cooperative low-priority worker. SQL pending queue, one bounded header probe at a time. */
 export function createCatalogBackground(directory:string,folders:()=>string[],trace:(event:string,detail:unknown)=>void,
@@ -58,28 +56,7 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
   stats.active=1;stats.maxConcurrent=Math.max(stats.maxConcurrent,stats.active);
   try{
    const result=r.container==='webp'?{probe:{image:await inspectWebp(r.path,controller.signal),imageDecoderAvailable:await installedWebpDecoder()},cacheHit:false}:await probe(directory,{path:r.path,size:r.size,mtimeMs:r.mtimeMs},controller.signal);
-   // Extra cadence I/O runs only in the serialized background worker. The
-   // ordinary metadata remains usable if timing evidence is unavailable.
-   const cachedCadence=(r.metadata as {mp4CfrCadence?:unknown}|undefined)?.mp4CfrCadence;
-   if(r.container==='mp4'&&r.size<=MP4_CFR_BYTE_LIMIT&&!cachedCadence){
-    const p=result.probe;
-    p.mp4CfrCadence='unverified-v1';
-    if(boundedMp4CfrCandidate(p)&&!compatibleContainerCfrInput(p)){
-     const pauseForPlayback=setInterval(()=>{if(dependencies.busy?.())controller?.abort();},50);
-     pauseForPlayback.unref();
-     try {
-      if(dependencies.busy?.())controller.abort();
-      controller.signal.throwIfAborted();
-      const video=p.streams.find((s:any)=>s.codec_type==='video');
-      const {stdout,stderr}=await execute(ffprobe(),['-v','error','-select_streams','v:0','-show_packets','-show_entries','packet=pts,dts,flags','-of','json',r.path],
-       {windowsHide:true,timeout:8000,maxBuffer:8*1024*1024,signal:controller.signal});
-      if(!stderr&&verifyMp4CfrPacketCadence(JSON.parse(stdout).packets,Number(video.nb_frames),video.time_base,Number(video.duration_ts)))p.mp4CfrCadence=MP4_CFR_PACKET_GRID;
-     }catch(error){controller.signal.throwIfAborted();trace('CATALOG_CFR_PROBE_UNAVAILABLE',{sourceId:r.objectId,error:String(error)});}
-     finally{clearInterval(pauseForPlayback);}
-    }
-   }
    const current=await stat(r.path);assert.ok(current.size===r.size&&current.mtimeMs===r.mtimeMs,'Source changed during metadata probe');
-   if(cachedCadence)result.probe.mp4CfrCadence=cachedCadence;
    const began=performance.now(),metadata=r.container==='webp'?result.probe:compactCatalogProbe(result.probe);
    const saved=db.setMetadata(r.objectId,{path:r.path,size:r.size,mtimeMs:r.mtimeMs},metadata,r.container==='webp'?0:Number(metadata.format.duration));
    stats.metadataUpdateMs+=performance.now()-began;stats.probed++;if(result.cacheHit)stats.cacheHits++;
