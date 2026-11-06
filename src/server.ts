@@ -485,6 +485,7 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
       if (url.pathname === '/api/clients' && req.method === 'GET') return sendJson(res,200,experimentalCatalog.clientDiagnostics());
       if (url.pathname === "/api/experimental/jit/clients") return sendJson(res,200,experimentalCatalog.automaticStatus());
       if (url.pathname === '/api/experimental/catalog/status') return sendJson(res,200,experimentalCatalog.backgroundStatus());
+      if(url.pathname==='/api/video-analysis'&&req.method==='GET')return sendJson(res,200,await experimentalCatalog.cadenceProgress());
       if(url.pathname==='/api/media-scan'){
         if(req.method==='GET'){const s=experimentalCatalog.backgroundStatus();return sendJson(res,200,{...s,tsCount:programs.length,mediaTotal:programs.length+s.otherVideoCount+s.imageCount});}
         if(req.method==='POST'){try{const input=JSON.parse(await body(req));await experimentalCatalog.configureScanInterval(input.scanIntervalSeconds);return sendJson(res,200,experimentalCatalog.backgroundStatus());}catch(e){return sendJson(res,400,{error:String(e)});}}
