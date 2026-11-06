@@ -2,7 +2,7 @@ import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorInput} from './mpeg2-color-normalization.js';
 import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
-import {mpeg2InputEligibility,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
+import {mpeg2InputEligibility,mpeg2InputReady,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
 import {commonAvcCadence,COMMON_AVC_CFR} from './compatible-container-cfr.js';
 import {cadenceCandidate,resolvedDisplayCadence,type DisplayCadenceEvidence} from './display-cadence.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
@@ -173,6 +173,9 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
   const mpeg2Settings=createMpeg2TrialSettings(path.join(directory,'jit.json'),mpeg2Peers,deps.capability,()=>preparing.size>0||[...sessions.values()].some(s=>s.runtime?.status().active||s.runtime?.status().executors));
   function resourceBinding(p:ExperimentalJitPolicy,cap:CapabilitySnapshot,entry:ExperimentalEntry,mpeg2:boolean,correction:ReturnType<typeof commonAvcCadence>,dual:ReturnType<typeof selectDualAudio>['plan']){
     const binding=wmaInputBinding(p._admission?.binding,scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,entry.lightweightProbe));
+    if(mpeg2&&entry.revisionedCadence){
+      return snapshotHash(JSON.stringify({version:'catalog-mpeg2-source-v1',binding,receiver:[cap.deviceId,cap.sinkHash],target:p.targetProfile,source:entry.fingerprint,audio:dual}));
+    }
     if(!mpeg2&&entry.revisionedCadence&&cadenceCandidate(entry.lightweightProbe)){
       // Both grids share the same advertised transport and NPT. Bind the source
       // revision and both allowed audio mappings, independent of probe progress.
@@ -285,10 +288,31 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         }
         const check=()=>{lease?.check();head?.check();};
         const target=p.policy.profiles.find(v=>v.id===p.targetProfile)!;
-        const displayCadence=observe&&!isMpeg2JitTarget(target)
-          ?await observe(preparationSignal()):entry.lightweightProbe?.displayCadence;
+        const mpeg2Target=isMpeg2JitTarget(target);
+        const advertisedRequiresLow=mpeg2Target&&mpeg2InputEligibility(entry.lightweightProbe).requiresLowCadence===true;
+        let displayCadence=entry.lightweightProbe?.displayCadence;
+        if(observe){
+          try { displayCadence=await observe(preparationSignal()); }
+          catch(error){
+            check();
+            const temporary=error instanceof Error&&(error.name==='TimeoutError'||/^Cadence observation (busy|retry pending|cooling down)$/.test(error.message));
+            if(!mpeg2Target||advertisedRequiresLow||!temporary)throw error;
+            stage('MPEG2_INPUT_CADENCE_DEFERRED',{reason:String(error)});
+          }
+        }
         check();
         const inspected = await deps.inspect(directory, entry.fingerprint,preparationSignal());check();
+        const playbackProbe={...inspected.probe,displayCadence};
+        if(mpeg2Target){
+          const cadence=resolvedDisplayCadence(playbackProbe);
+          const requiresLow=advertisedRequiresLow||mpeg2InputEligibility(playbackProbe).requiresLowCadence===true;
+          stage('MPEG2_INPUT_CADENCE',{cadence,observation:displayCadence,requiresLow,output:'30000/1001 interlaced MPEG-2'});
+          if(requiresLow&&(!mpeg2InputReady(playbackProbe)||cadence!=='low')){
+            res.writeHead(displayCadence?.failure?503:422,{'Content-Length':0,'Cache-Control':'no-store'});
+            res.end();
+            return;
+          }
+        }
         stage('SOURCE_METADATA', { cacheHit: inspected.cacheHit }); stage('CACHE_LOOKUP', { metadata: inspected.cacheHit, cadence: 'incremental at start; fingerprint/policy checkpoint cache on seek' });
         assert.ok(Math.abs(Number(inspected.probe.format.duration) - resource(entry,remote,p)!.durationSeconds) < .001, 'Duration differs from catalog metadata');
         const devices = await deps.devices();check();
@@ -307,7 +331,6 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           assert.ok(actual&&JSON.stringify(actual.execution.transport)===JSON.stringify(p.policy.profiles.find(v=>v.id===p.targetProfile)!.transport.value), 'Advertised target cannot execute');
           stage('CATALOG_DECISION_CONFIRMED',{strategy:actual.execution.strategy,transforms:actual.execution.transforms,targetProfile:p.targetProfile,verification:actual.verification});
         }
-        const playbackProbe={...inspected.probe,displayCadence};
         const receiverCfr=commonAvcCadence(playbackProbe,!isMpeg2JitTarget(selected.profile));
         const dual=selectDualAudio(p.dualAudioPermissions,cap,inspected.probe,p.targetProfile,isMpeg2JitTarget(selected.profile),!!p._admission?.binding,entry.fingerprint,receiverCfr,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').dualAudio);
         assert.equal(resourceBinding(p,cap,{...entry,lightweightProbe:playbackProbe},isMpeg2JitTarget(selected.profile),receiverCfr,dual.plan),advertised.clientBinding,'Receiver audio/CFR admission changed between Browse and GET');

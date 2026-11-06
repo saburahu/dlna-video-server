@@ -362,6 +362,7 @@
     "test/metadata-startup.test.ts",
     "test/mpeg-ts-trial.test.ts",
     "test/mpeg2-color-normalization.test.ts",
+    "test/mpeg2-general-input.test.ts",
     "test/mpeg2-jit-target.test.ts",
     "test/pacing.test.ts",
     "test/pcr-audit-tool.test.ts",
