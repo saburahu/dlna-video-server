@@ -1,5 +1,5 @@
 import {JitHeadPreparation} from './jit-head-preparation.js';
-import {mpeg2ColorInput} from './mpeg2-color-normalization.js';
+import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
 import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
 import {mpeg2InputEligibility,mpeg2InputReady,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
@@ -205,7 +205,10 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     if (!trial&&!p.policy.observations.some(o => o.deviceId === cap.deviceId && o.sinkHash === cap.sinkHash && o.observation.profileId === p.targetProfile && o.observation.outcome === 'success' && o.observation.framing === 'jp-content-packet')) return;
     const correction=commonAvcCadence(entry.lightweightProbe,!isMpeg2JitTarget(profile));
     const resourceDual=selectDualAudio(p.dualAudioPermissions,cap,entry.lightweightProbe,p.targetProfile,isMpeg2JitTarget(profile),!!p._admission?.binding,entry.fingerprint,correction,mpeg2Trial.dualAudio);
-    if(isMpeg2JitTarget(profile)&&mpeg2ColorInput(entry.lightweightProbe)&&!resourceDual.plan){trace('MPEG2_INPUT_REJECTED',{sourceId:entry.objectId,reason:'normalized-source-requires-both-audio-tracks',audioReason:resourceDual.reason});return;}
+    if(isMpeg2JitTarget(profile)&&mpeg2ColorPlan(entry.lightweightProbe)&&
+      entry.lightweightProbe.streams.filter((s:any)=>s.codec_type==='audio').length===2&&!resourceDual.plan){
+      trace('MPEG2_INPUT_REJECTED',{sourceId:entry.objectId,reason:'normalized-source-requires-both-audio-tracks',audioReason:resourceDual.reason});return;
+    }
     if(isMpeg2JitTarget(profile))trace('MPEG2_RESOURCE_AUDIO_SELECTION',{sourceId:entry.objectId,reason:resourceDual.reason,plan:resourceDual.plan,trial:mpeg2Trial});
     return { protocolInfo: isMpeg2JitTarget(profile)?MPEG2_JIT_PROTOCOL:JIT_PROTOCOL, durationSeconds: item?.durationSeconds??admitted!.duration, targetProfile: p.targetProfile,clientBinding:resourceBinding(p,cap,entry,isMpeg2JitTarget(profile),correction,resourceDual.plan) };
   }

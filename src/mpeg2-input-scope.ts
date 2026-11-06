@@ -1,4 +1,4 @@
-import {mpeg2ColorInput} from './mpeg2-color-normalization.js';
+import {mpeg2ColorInput,mpeg2ColorPlan} from './mpeg2-color-normalization.js';
 import {containerAacPair,MKV_H264_AUDIO_PAIR} from './container-aac-pair.js';
 import {cadenceCandidate,resolvedDisplayCadence,headerFrameRate} from './display-cadence.js';
 import {JIT_VIDEO_DECODERS} from './jit-source-support.js';
@@ -13,9 +13,10 @@ export function mpeg2InputEligibility(p:any):{eligible:boolean;legacy:boolean;re
  if(mpeg2ColorInput(p))return {eligible:true,legacy:false,reason:'bounded-mpeg2-bt709-pixel-normalization'};
  const no=(reason:string)=>({eligible:false,reason,legacy:false});
  const streams=p?.streams??[],video=streams.filter((s:any)=>s.codec_type==='video'),audio=streams.filter((s:any)=>s.codec_type==='audio'),v=video[0],formats=String(p?.format?.format_name??'').split(','),duration=Number(p?.format?.duration);
- if(v?.pix_fmt==='yuvj420p'||v?.color_range==='pc'||[v?.color_space,v?.color_transfer,v?.color_primaries].includes('smpte240m'))return no('mpeg2-unsafe-full-range-or-240m-input');
+ const color=mpeg2ColorPlan(p);
+ if(mpeg2UnsafeInput(p)&&!color)return no('mpeg2-unsupported-or-incomplete-color');
  if(video.length!==1||!audio.length||audio.length>2||!Number.isFinite(duration)||duration<=0||streams.some((s:any)=>!Number.isSafeInteger(s.index)||s.index<0)||new Set(streams.map((s:any)=>s.index)).size!==streams.length)return no('mpeg2-stream-layout-or-duration-unverified');
- if(v.pix_fmt!=='yuv420p'||![v.width,v.height].every(Number.isSafeInteger)||v.width<=0||v.width>1920||v.height<=0||v.height>1080)return no('mpeg2-pixel-or-dimension-unverified');
+ if((v.pix_fmt!=='yuv420p'&&!color)||![v.width,v.height].every(Number.isSafeInteger)||v.width<=0||v.width>1920||v.height<=0||v.height>1080)return no('mpeg2-pixel-or-dimension-unverified');
  const start=Number(v.start_time??p.format.start_time),[tn,td]=String(v.time_base).split('/').map(Number);if(!Number.isFinite(start)||start<0||start>=duration||!(tn>0&&td>0))return no('mpeg2-video-timebase-or-start-unverified');
  const general=(otherwise:string)=>{
   // Keep the established two-track and WMA clock contracts separate.
@@ -27,6 +28,12 @@ export function mpeg2InputEligibility(p:any):{eligible:boolean;legacy:boolean;re
     a.duration!==undefined&&(!Number.isFinite(Number(a.duration))||Math.abs(Number(a.duration)-duration)>.064))return no(otherwise);
   return {eligible:true,legacy:false,reason:'mpeg2-decoded-cadence-candidate',requiresLowCadence:true as const};
  };
+ if(color){
+  if(audio.length===2&&cadenceCandidate(p)&&containerAacPair(p,true)){
+   return {eligible:true,legacy:false,reason:'mpeg2-color-with-verified-audio-pair',requiresLowCadence:true};
+  }
+  return general('mpeg2-color-source-clock-or-layout-unverified');
+ }
  const rate=v.avg_frame_rate==='0/0'||!v.avg_frame_rate?v.r_frame_rate:v.avg_frame_rate,[n,d]=String(rate).split('/').map(Number);if(!Number.isFinite(n/d)||n/d<1||n/d>60)return general('mpeg2-source-cadence-unverified');
  if(formats.includes('matroska')&&v.codec_name==='h264'&&containerAacPair(p)?.version===MKV_H264_AUDIO_PAIR)return {eligible:true,legacy:false,reason:'bounded-mpeg2-h264-matroska-audio-pair'};
  if(!audio.every((a:any)=>['aac','mp3','wmav2','wmapro','ac3'].includes(a.codec_name)&&[44100,48000].includes(Number(a.sample_rate))&&[1,2,6].includes(a.channels)&&Number.isFinite(Number(a.start_time))))return no('mpeg2-audio-input-unverified');
@@ -48,4 +55,4 @@ export function mpeg2InputReady(probe:any) {
  * normalized technical class, never arbitrary full-range/240M inputs. */
 /** Compact pre-upgrade catalogues did not preserve rejecting colour facts.
  * Only the MPEG-2 caller uses this gate; full GET probes have no catalogue marker. */
-export const mpeg2UnprocessableInput=(p:any)=>unsupportedHdr(p)||incompleteCatalogColor(p)||mpeg2UnsafeInput(p)&&!mpeg2ColorInput(p);
+export const mpeg2UnprocessableInput=(p:any)=>unsupportedHdr(p)||incompleteCatalogColor(p)||mpeg2UnsafeInput(p)&&!mpeg2InputEligibility(p).eligible;

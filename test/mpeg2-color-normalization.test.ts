@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {mpeg2ColorInput,normalizedMpeg2Arguments,MPEG2_COLOR_FILTER,Mpeg2ColorDecodedAudit,Mpeg2DecodedSafetyAudit} from '../src/mpeg2-color-normalization.js';
+import {mpeg2ColorInput,mpeg2ColorPlan,mpeg2ColorCodes,normalizedMpeg2Arguments,MPEG2_COLOR_FILTER,Mpeg2ColorDecodedAudit,Mpeg2DecodedSafetyAudit} from '../src/mpeg2-color-normalization.js';
 import {mpeg2InputEligibility,mpeg2UnprocessableInput,mpeg2UnsafeInput} from '../src/mpeg2-input-scope.js';
 import {mpeg2JitArguments,mpeg2Seek,mpeg2AuditPresentationStart} from '../src/mpeg2-jit-target.js';
 import {readFileSync} from 'node:fs';
@@ -7,7 +7,38 @@ const recordedArguments=JSON.parse(readFileSync(new URL('./fixtures/mpeg2-color-
 import {withDualAudioArguments,selectDualAudio} from '../src/jit-dual-audio.js';
 const fixture=()=>({format:{format_name:'mov,mp4,m4a,3gp,3g2,mj2',duration:'1512.234667'},streams:[{index:0,codec_type:'video',codec_name:'h264',profile:'High',level:41,field_order:'progressive',width:1920,height:1080,pix_fmt:'yuvj420p',color_range:'pc',color_space:'smpte240m',color_transfer:'smpte240m',color_primaries:'smpte240m',avg_frame_rate:'24000/1001',time_base:'1/240000',start_time:'0'},...[1,2].map(index=>({index,codec_type:'audio',codec_name:'aac',profile:'LC',channels:2,channel_layout:'stereo',sample_rate:'48000',time_base:'1/48000',start_time:'0',duration:'1512.234667'}))],executionDecoders:['h264','aac']});
 test('Normalized MPEG-2 admission uses only inspected technical fields and keeps raw unsafe classification',()=>{const p=fixture();assert.ok(mpeg2ColorInput(p));assert.ok(mpeg2UnsafeInput(p));assert.equal(mpeg2UnprocessableInput(p),false);assert.equal(mpeg2InputEligibility(p).reason,'bounded-mpeg2-bt709-pixel-normalization');for(const extra of [{filename:'unregistered.mp4',objectId:'other',udn:'different'},{filename:'anything.mkv',path:'/arbitrary/location'}])assert.ok(mpeg2ColorInput({...p,...extra}));});
-test('Unknown, conflicting, unsupported colour/video/audio/time conditions remain rejected',()=>{for(const [key,value] of Object.entries({codec_name:'hevc',pix_fmt:'yuv420p10le',level:42,width:3840,height:2160,field_order:'tt',color_space:'unknown',color_transfer:'bt709',color_primaries:'bt709',color_range:'tv',avg_frame_rate:'30000/1001',time_base:'0/0',start_time:'NaN'})){const p=fixture();(p.streams[0] as any)[key]=value;assert.equal(mpeg2ColorInput(p),false,key);assert.ok(mpeg2UnprocessableInput(p),key);}for(const [key,value] of Object.entries({codec_name:'ac3',channels:6,sample_rate:'96000',channel_layout:'5.1',start_time:'0.1',duration:'1500'})){const p=fixture();(p.streams[1] as any)[key]=value;assert.equal(mpeg2ColorInput(p),false,key);}for(const count of [0,1,3]){const p=fixture();p.streams=[p.streams[0],...Array.from({length:count},(_,i)=>({...p.streams[1],index:i+1}))];assert.equal(mpeg2ColorInput(p),false);}});
+test('Unknown, conflicting, unsupported colour/video/audio/time conditions remain rejected',()=>{for(const [key,value] of Object.entries({codec_name:'hevc',pix_fmt:'yuv420p10le',width:3840,height:2160,field_order:'tt',color_space:'unknown',color_range:'tv',avg_frame_rate:'30000/1001',time_base:'0/0',start_time:'NaN'})){const p=fixture();(p.streams[0] as any)[key]=value;assert.equal(mpeg2ColorInput(p),false,key);assert.ok(mpeg2UnprocessableInput(p),key);}for(const [key,value] of Object.entries({codec_name:'ac3',channels:6,sample_rate:'96000',channel_layout:'5.1',start_time:'0.1',duration:'1500'})){const p=fixture();(p.streams[1] as any)[key]=value;assert.equal(mpeg2ColorInput(p),false,key);}for(const count of [0,1,3]){const p=fixture();p.streams=[p.streams[0],...Array.from({length:count},(_,i)=>({...p.streams[1],index:i+1}))];assert.equal(mpeg2ColorInput(p),false);}});
+
+test('Color plan is independent of container and audio and uses each declared SDR field',()=>{
+ const p:any=fixture();
+ Object.assign(p.streams[0],{color_transfer:'bt709',color_primaries:'bt470bg',level:42});
+ assert.equal(mpeg2ColorInput(p),false);
+ const plan=mpeg2ColorPlan(p)!;
+ assert.match(plan.filter!,/ispace=smpte240m:itrc=bt709:iprimaries=bt470bg:irange=pc/);
+ for(const format of ['avi','asf','matroska','mov,mp4'])for(const audio of [0,1,2]){
+  const candidate={...p,format:{...p.format,format_name:format},streams:p.streams.slice(0,audio+1)};
+  assert.deepEqual(mpeg2ColorPlan(candidate),plan);
+ }
+ assert.deepEqual(mpeg2ColorCodes(plan.output),[1,1,1]);
+});
+
+test('Limited-range partial SDR survives without color conversion or fabricated fields',()=>{
+ const p:any=fixture();p.streams.pop();
+ Object.assign(p.streams[0],{pix_fmt:'yuv420p',color_range:'tv',color_space:undefined,color_primaries:undefined});
+ const plan=mpeg2ColorPlan(p)!;
+ assert.equal(plan.filter,undefined);
+ assert.deepEqual(mpeg2ColorCodes(plan.output),[2,7,2]);
+ assert.equal(mpeg2InputEligibility(p).requiresLowCadence,true);
+ const original=mpeg2JitArguments('synthetic.mp4',8),args=normalizedMpeg2Arguments(original,plan);
+ assert.equal(args[args.indexOf('-vf')+1],original[original.indexOf('-vf')+1]);
+ const audit=new Mpeg2ColorDecodedAudit(1920,1080,plan);
+ audit.push('n: 0 pts: 0 pts_time:0 fmt:yuv420p s:1920x1080 i:P');
+ audit.push('color_range:tvn:82 pts:83968 pts_time:1.749333 fmt:fltp channels:2');
+ audit.push(' color_space:unknown color_primaries:unknown color_trc:smpte240m');audit.finish();
+ p.streams[0].color_range='pc';
+ assert.equal(mpeg2ColorPlan(p),undefined);
+ assert.equal(mpeg2InputEligibility(p).eligible,false);
+});
 test('Ordinary normalized dual-audio arguments reproduce receiver-tested capture, with identical clocks and no 30 second/session restriction',()=>{const p=fixture();assert.equal(MPEG2_COLOR_FILTER,COLOR_FILTER);const plan={version:'mp4-h264-two-aaclc-48k-stereo-v1' as const,targetProfile:'mpeg2-jp-pcr-split-v1',sourceSignature:'synthetic',audioIndices:[1,2],audioPids:[321,322],mpeg2:true};const expected=['-nostats',...recordedArguments],vf=expected.indexOf('-vf');expected[vf+1]=expected[vf+1].replace(MPEG2_COLOR_FILTER+',showinfo=checksum=0,','showinfo=checksum=0,'+MPEG2_COLOR_FILTER+',');assert.deepEqual(withDualAudioArguments(normalizedMpeg2Arguments(mpeg2JitArguments('synthetic.mp4',30)),plan),expected);for(const seek of [undefined,mpeg2Seek(12),mpeg2Seek(120)]){const a=withDualAudioArguments(normalizedMpeg2Arguments(mpeg2JitArguments('synthetic.mp4',1512.234667,{},seek)),plan);assert.equal(a[a.indexOf('-filter_threads')+1],'1');assert.equal(a[a.indexOf('-threads')+1],'4');assert.ok(a[a.indexOf('-vf')+1].startsWith('showinfo=checksum=0,'+MPEG2_COLOR_FILTER+','));assert.ok(a.includes('2:322'));assert.equal(Number(a[a.indexOf('-t')+1]),1512.234667-(seek?.firstVideoTicks??0)/90000);}});
 
 import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
