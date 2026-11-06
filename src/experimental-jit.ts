@@ -2,7 +2,7 @@ import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
 import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
-import {mpeg2InputEligibility,mpeg2InputReady,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
+import {mpeg2InputDiagnostics,mpeg2InputEligibility,mpeg2InputReady,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
 import {commonAvcCadence,COMMON_AVC_CFR} from './compatible-container-cfr.js';
 import {cadenceCandidate,resolvedDisplayCadence,type DisplayCadenceEvidence} from './display-cadence.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
@@ -247,7 +247,9 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         const generic=catalogJitCandidate(entry,p,cap);
         trace('CATALOG_OVERLAY_SHADOW',{sourceId:entry.objectId,genericAccepted:!!generic,strategy:generic?.execution.strategy,targetProfile:p.targetProfile,transforms:generic?.execution.transforms,actualPath:'existing overlay remains unchanged'});
       }
-      return { ...entry, jit: p ? resource(entry, remote, p) : undefined };
+      const jit=p?resource(entry,remote,p):undefined;
+      if(p?.targetProfile==='mpeg2-jp-pcr-split-v1')trace('MPEG2_ELIGIBILITY',{sourceId:entry.objectId,stage:'browse',...mpeg2InputDiagnostics(entry.lightweightProbe,!!jit)});
+      return { ...entry, jit };
     },
     async genericView(){return !!(await policy())?.catalogGenericView;},
     async protocolInfos(remote: string, entries: ExperimentalEntry[]) {
@@ -308,8 +310,10 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         const playbackProbe={...inspected.probe,displayCadence};
         if(mpeg2Target){
           const cadence=resolvedDisplayCadence(playbackProbe);
-          const requiresLow=advertisedRequiresLow||mpeg2InputEligibility(playbackProbe).requiresLowCadence===true;
-          stage('MPEG2_INPUT_CADENCE',{cadence,observation:displayCadence,requiresLow,output:'30000/1001 interlaced MPEG-2'});
+          const input=mpeg2InputEligibility(playbackProbe);
+          const requiresLow=advertisedRequiresLow||input.requiresLowCadence===true;
+          stage('MPEG2_INPUT_CADENCE',{cadence,observation:displayCadence,requiresLow,output:'30000/1001 interlaced MPEG-2',
+            eligibility:mpeg2InputDiagnostics(playbackProbe,true,requiresLow?{...input,requiresLowCadence:true}:input)});
           if(requiresLow&&(!mpeg2InputReady(playbackProbe)||cadence!=='low')){
             res.writeHead(displayCadence?.failure?503:422,{'Content-Length':0,'Cache-Control':'no-store'});
             res.end();
