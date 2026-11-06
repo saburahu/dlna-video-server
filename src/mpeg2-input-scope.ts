@@ -9,6 +9,15 @@ const MPEG2_OUTPUT_AUDIO_RATE=48000;
 // Historical routes keep their original rate checks and audio plans.
 const generalAudioRates=[24000,32000,44100,48000];
 
+/** Only consider an aligned track that declares a modest video-only tail.
+ * Its endpoint still needs independent decoded evidence when reached. */
+function shortAudioEnd(audio:any,videoStart:number,format:any) {
+ const start=Number(audio.start_time),duration=Number(audio.duration),total=Number(format.duration);
+ if(Number(format.start_time)!==0||videoStart!==0||start!==0||!(duration>=1))return;
+ const difference=total-duration;
+ if(difference>.064&&difference<=2)return duration;
+}
+
 function generalAudioChecks(audio:any,videoStart:number,duration:number) {
  return {
   codec:['aac','mp3','ac3'].includes(audio.codec_name),
@@ -24,7 +33,7 @@ const unsupportedHdr=(p:any)=>p?.streams?.filter((s:any)=>s.codec_type==='video'
 export function mpeg2UnsafeInput(p:any){const v=p?.streams?.find((s:any)=>s.codec_type==='video');return v?.pix_fmt==='yuvj420p'||v?.color_range==='pc'||[v?.color_space,v?.color_transfer,v?.color_primaries].includes('smpte240m');}
 /** Bounded input contract for the existing MPEG-2/AAC/dedicated-PCR recipe.
  * Metadata eligibility is not a receiver success or full-file decode certificate. */
-export function mpeg2InputEligibility(p:any):{eligible:boolean;legacy:boolean;reason:string;requiresLowCadence?:true}{
+export function mpeg2InputEligibility(p:any):{eligible:boolean;legacy:boolean;reason:string;requiresLowCadence?:true;verifyShortAudioEnd?:number}{
  if(unsupportedHdr(p))return {eligible:false,legacy:false,reason:'mpeg2-hdr-conversion-unverified'};
  if(incompleteCatalogColor(p))return {eligible:false,legacy:false,reason:'mpeg2-color-metadata-refresh-required'};
  if(mpeg2ColorInput(p))return {eligible:true,legacy:false,reason:'bounded-mpeg2-bt709-pixel-normalization'};
@@ -37,9 +46,11 @@ export function mpeg2InputEligibility(p:any):{eligible:boolean;legacy:boolean;re
  const start=Number(v.start_time??p.format.start_time),[tn,td]=String(v.time_base).split('/').map(Number);if(!Number.isFinite(start)||start<0||start>=duration||!(tn>0&&td>0))return no('mpeg2-video-timebase-or-start-unverified');
  const general=(otherwise:string)=>{
   // Keep the established two-track and WMA clock contracts separate.
-  if(!cadenceCandidate(p)||!JIT_VIDEO_DECODERS.some(codec=>codec===v.codec_name)||audio.length!==1||
-    !Object.values(generalAudioChecks(audio[0],start,duration)).every(Boolean))return no(otherwise);
-  return {eligible:true,legacy:false,reason:'mpeg2-decoded-cadence-candidate',requiresLowCadence:true as const};
+  if(!cadenceCandidate(p)||!JIT_VIDEO_DECODERS.some(codec=>codec===v.codec_name)||audio.length!==1)return no(otherwise);
+  const checks=generalAudioChecks(audio[0],start,duration),endpoint=checks.end?undefined:shortAudioEnd(audio[0],start,p.format);
+  if(!Object.values({...checks,end:checks.end||endpoint!==undefined}).every(Boolean))return no(otherwise);
+  return {eligible:true,legacy:false,reason:'mpeg2-decoded-cadence-candidate',requiresLowCadence:true as const,
+   ...(endpoint!==undefined?{verifyShortAudioEnd:endpoint}:{})};
  };
  if(color){
   if(audio.length===2&&cadenceCandidate(p)&&containerAacPair(p,true)){
@@ -61,7 +72,14 @@ export function mpeg2InputEligibility(p:any):{eligible:boolean;legacy:boolean;re
 
 export function mpeg2InputReady(probe:any) {
  const input=mpeg2InputEligibility(probe);
- return input.eligible&&(!input.requiresLowCadence||resolvedDisplayCadence(probe)==='low');
+ return input.eligible&&(!input.requiresLowCadence||mpeg2CadenceReady(probe));
+}
+
+export const mpeg2CadenceReady=(probe:any)=>resolvedDisplayCadence(probe)==='low'||mpeg2BoundedVfr(probe);
+
+export function mpeg2BoundedVfr(probe:any) {
+ const evidence=probe?.displayCadence;
+ return cadenceCandidate(probe)&&evidence?.version===1&&evidence.cadence==='unknown'&&!evidence.failure&&evidence.timing==='bounded-vfr';
 }
 
 /** Metadata evidence only. The actual advertisement and execution checks stay
@@ -79,11 +97,11 @@ export function mpeg2InputDiagnostics(probe:any,advertised:boolean,input=mpeg2In
    !input.requiresLowCadence?'historical-route-no-low-cadence-gate':
    observation?.failure?'observation-error':
    !observation?'observe-source':
-   cadence==='low'?'low-cadence-confirmed':'cadence-rejected';
+   cadence==='low'?'low-cadence-confirmed':mpeg2BoundedVfr(probe)?'bounded-vfr-confirmed':'cadence-rejected';
  return {
   input,advertised,preparation,
   decode:{protected:!!(probe&&sourceProtection(probe)),video:decoder(video,JIT_VIDEO_DECODERS),audio:audio.map((s:any)=>decoder(s,JIT_AUDIO_DECODERS))},
-  cadence:{classification:cadence,observation:observation?.failure??(observation?'complete':'unobserved'),requiresLow:!!input.requiresLowCadence,
+  cadence:{classification:cadence,timing:observation?.timing,observation:observation?.failure??(observation?'complete':'unobserved'),requiresLow:!!input.requiresLowCadence,
    average:headerFrameRate(video?.avg_frame_rate),nominal:headerFrameRate(video?.r_frame_rate)},
   audio:{tracks:audio.map((s:any)=>({index:s.index,codec:s.codec_name,rate:Number(s.sample_rate),resample:Number(s.sample_rate)!==MPEG2_OUTPUT_AUDIO_RATE,
    generalChecks:generalAudioChecks(s,start,duration)})),mappingRequiresConfirmation:audio.length>1},
@@ -91,7 +109,8 @@ export function mpeg2InputDiagnostics(probe:any,advertised:boolean,input=mpeg2In
    scan:video?.field_order,pixelFormat:video?.pix_fmt},
   output:{candidate:input.eligible,video:'mpeg2video',fps:'30000/1001',scan:'tff',audioRate:MPEG2_OUTPUT_AUDIO_RATE,
    gridMayDuplicateOrDrop:true,validation:'runtime-required'},
-  getChecks:advertised?['source-and-probe','receiver-and-url-binding','audio-mapping-and-clock','encoder-and-ts']:[],
+  getChecks:advertised?['source-and-probe','receiver-and-url-binding','audio-mapping-and-clock','encoder-and-ts',
+   ...(input.verifyShortAudioEnd!==undefined?['independent-short-audio-end']:[])]:[],
  };
 }
 

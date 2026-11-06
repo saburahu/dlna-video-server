@@ -2,7 +2,7 @@ import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
 import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
-import {mpeg2InputDiagnostics,mpeg2InputEligibility,mpeg2InputReady,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
+import {mpeg2CadenceReady,mpeg2InputDiagnostics,mpeg2InputEligibility,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
 import {commonAvcCadence,COMMON_AVC_CFR} from './compatible-container-cfr.js';
 import {cadenceCandidate,resolvedDisplayCadence,type DisplayCadenceEvidence} from './display-cadence.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
@@ -263,7 +263,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     },
     status() { return [...sessions.entries()].map(([client, s]) => ({ client, ...s.runtime.status() })); },
     busy:()=>requests.status().occupied>0,
-    async deliver(req: IncomingMessage, res: ServerResponse, entry: ExperimentalEntry, observe?: (signal?:AbortSignal)=>Promise<DisplayCadenceEvidence|undefined>) {
+    async deliver(req: IncomingMessage, res: ServerResponse, entry: ExperimentalEntry, observe?: (signal?:AbortSignal,refineMpeg2?:boolean)=>Promise<DisplayCadenceEvidence|undefined>) {
       const {began,generation,requestId}=receive(req), remote = await this.client(req), sessionId = `${remote}/${entry.objectId}`;
       let lease:JitRequestLease|undefined;
       const head=req.method==='HEAD'?heads.acquire(res):undefined;if(req.method==='HEAD'&&!head)return;
@@ -297,7 +297,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         const advertisedRequiresLow=mpeg2Target&&mpeg2InputEligibility(entry.lightweightProbe).requiresLowCadence===true;
         let displayCadence=entry.lightweightProbe?.displayCadence;
         if(observe){
-          try { displayCadence=await observe(preparationSignal()); }
+          try { displayCadence=await observe(preparationSignal(),advertisedRequiresLow); }
           catch(error){
             check();
             const temporary=error instanceof Error&&(error.name==='TimeoutError'||/^Cadence observation (busy|retry pending|cooling down)$/.test(error.message));
@@ -314,7 +314,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           const requiresLow=advertisedRequiresLow||input.requiresLowCadence===true;
           stage('MPEG2_INPUT_CADENCE',{cadence,observation:displayCadence,requiresLow,output:'30000/1001 interlaced MPEG-2',
             eligibility:mpeg2InputDiagnostics(playbackProbe,true,requiresLow?{...input,requiresLowCadence:true}:input)});
-          if(requiresLow&&(!mpeg2InputReady(playbackProbe)||cadence!=='low')){
+          if(requiresLow&&(!input.eligible||!mpeg2CadenceReady(playbackProbe))){
             res.writeHead(displayCadence?.failure?503:422,{'Content-Length':0,'Cache-Control':'no-store'});
             res.end();
             return;

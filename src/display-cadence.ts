@@ -8,6 +8,8 @@ export interface DisplayCadenceEvidence {
   spanSeconds: number;
   failure?: 'error' | 'timeout';
   retryAfter?: number;
+  timing?: 'regular' | 'bounded-vfr' | 'dense' | 'duplicate' | 'reversed' | 'gap' |
+    'interlaced' | 'missing-pts' | 'short' | 'outside-envelope' | 'unavailable';
 }
 
 export function headerFrameRate(value: unknown): number | undefined {
@@ -32,6 +34,10 @@ export function needsCadenceRefresh(probe: any): boolean {
   return cadenceCandidate(probe) && probe.displayCadence?.version !== 1;
 }
 
+export function needsMpeg2CadenceDetail(evidence?: DisplayCadenceEvidence) {
+  return evidence?.version===1&&evidence.cadence==='unknown'&&!evidence.failure&&!evidence.timing;
+}
+
 /** A nominal or average header value cannot establish a decoded cadence. */
 export function resolvedDisplayCadence(probe: any): DisplayCadence {
   const video = singleVideo(probe);
@@ -49,10 +55,11 @@ export function classifyDisplayCadence(frames: readonly {pts: number; progressiv
   let dense = 0;
   let irregular = 0;
   for (const [index, frame] of frames.entries()) {
-    if (!frame.progressive || !Number.isFinite(frame.pts)) return result;
+  if (!Number.isFinite(frame.pts)) return {...result,timing:'missing-pts'};
+  if (!frame.progressive) return {...result,timing:'interlaced'};
     if (!index) continue;
     const interval = frame.pts - frames[index - 1].pts;
-    if (interval <= 0 || interval > 0.125) return result;
+    if (interval <= 0 || interval > 0.125) return {...result,timing:interval===0?'duplicate':interval<0?'reversed':'gap'};
     if (interval < 1 / 36) {
       dense++;
       if (dense >= 8) high = true;
@@ -61,12 +68,16 @@ export function classifyDisplayCadence(frames: readonly {pts: number; progressiv
     }
     if (interval < 1 / 32 || interval > 1 / 22) irregular++;
   }
-  if (high) return {...result, cadence: 'high'};
+  if (high) return {...result, cadence: 'high',timing:'dense'};
   const rate = (frames.length - 1) / spanSeconds;
   if (spanSeconds >= 1 && rate >= 22.5 && rate <= 31 && irregular <= Math.max(2, Math.floor(frames.length * 0.05))) {
-    result.cadence = 'low';
+    return {...result,cadence:'low',timing:'regular'};
   }
-  return result;
+  // A narrow VFR envelope needs no high-rate field conversion. Keep this
+  // separate from the original classification used by AVC and existing caches.
+  const bounded=spanSeconds>=1&&rate>=22.5&&rate<=31&&frames.every((f,i)=>
+    !i||(f.pts-frames[i-1].pts>=1/32&&f.pts-frames[i-1].pts<=1/15));
+  return {...result,timing:bounded?'bounded-vfr':spanSeconds<1?'short':'outside-envelope'};
 }
 
 export async function observeOpeningCadence(file: string, signal?: AbortSignal): Promise<DisplayCadenceEvidence> {
@@ -93,5 +104,5 @@ export async function observeOpeningCadence(file: string, signal?: AbortSignal):
       (error as {signal?: string}).signal === 'SIGTERM';
     return {...classifyDisplayCadence([]), failure: timeout ? 'timeout' : 'error'};
   }
-  return classifyDisplayCadence([]);
+  return {...classifyDisplayCadence([]),timing:'unavailable'};
 }

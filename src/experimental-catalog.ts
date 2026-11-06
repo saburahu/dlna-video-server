@@ -6,7 +6,6 @@ import {developmentDirectory} from './public-directory.js';
 import {createExperimentalJit,type JitResource} from './experimental-jit.js';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import{sourceContained}from'./source-containment.js';
 import { escapeXml } from './core.js';
 import { CD_SERVICE } from './upnp.js';
 import { snapshotHash, matchingFingerprint, type Fingerprint, type ShadowRecord } from './playback-shadow.js';
@@ -214,8 +213,8 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
     mpeg2TrialStatus:()=>jit.mpeg2TrialStatus(),
     configureMpeg2Trial:(input:unknown)=>jit.configureMpeg2Trial(input),
     jitStatus:()=>jit.status(),
-    async jitMedia(req:IncomingMessage,res:ServerResponse,token:string,generic=false,library=false) {jit.receive(req);try{const c=await load(),db=await index(),e=c?.enabled||db?.enabled?await lookup(`experimental/${generic?'catalog-item':'item'}/${token}`):undefined;if(!e){res.writeHead(404);res.end();return;}if(!await sourceContained(e.fingerprint.path,folders())){res.writeHead(403);res.end();return;}const row=library?db?.get(e.objectId.replace('/catalog-item/','/item/')):undefined;await jit.deliver(req,res,library?{...e,revisionedCadence:true}:e,row&&db?signal=>background.prioritize(db,row,signal):undefined);}catch{if(!res.headersSent&&!res.destroyed)res.writeHead(503);if(!res.destroyed)res.end();}},
-    async imageMedia(req:IncomingMessage,res:ServerResponse,token:string){const db=await index(),r=db?.get(`experimental/item/${token}`);if(!r||r.container!=='webp'||r.availability!=='available'){res.writeHead(404);res.end();return;}if(!await sourceContained(r.path,folders())){res.writeHead(403);res.end();return;}return images.deliver(req,res,r,await jit.client(req));},
+    async jitMedia(req:IncomingMessage,res:ServerResponse,token:string,generic=false,library=false) {jit.receive(req);try{const c=await load(),db=await index(),e=c?.enabled||db?.enabled?await lookup(`experimental/${generic?'catalog-item':'item'}/${token}`):undefined;if(!e){res.writeHead(404);res.end();return;}const row=library?db?.get(e.objectId.replace('/catalog-item/','/item/')):undefined;await jit.deliver(req,res,library?{...e,revisionedCadence:true}:e,row&&db?(signal,refineMpeg2)=>background.prioritize(db,row,signal,refineMpeg2):undefined);}catch{if(!res.headersSent&&!res.destroyed)res.writeHead(503);if(!res.destroyed)res.end();}},
+    async imageMedia(req:IncomingMessage,res:ServerResponse,token:string){const db=await index(),r=db?.get(`experimental/item/${token}`);if(!r||r.container!=='webp'||r.availability!=='available'){res.writeHead(404);res.end();return;}return images.deliver(req,res,r,await jit.client(req));},
     async entry(objectId: string) { return lookup(objectId); },
     async decide(request: import('./playback-shadow.js').ShadowRequest) {
       const entry = (await load())?.entries.find(e => matchingFingerprint(e.fingerprint, request.fingerprint));

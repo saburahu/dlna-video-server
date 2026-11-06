@@ -47,13 +47,38 @@ test('24 and 32 kHz reuse generic resampling without bypassing audio clock or ca
    assert.equal(mpeg2InputEligibility(p).requiresLowCadence,true);
    assert.equal(mpeg2InputReady({...p,displayCadence:cadence(24)}),true);
    assert.equal(mpeg2InputReady({...p,displayCadence:cadence(60)}),false);
-   Object.assign(p.streams[1],{duration:'29.8'});
+   Object.assign(p.streams[1],{duration:'27'});
    assert.equal(mpeg2InputEligibility(p).eligible,false);
   }
  }
  const unsupported=probe();
  Object.assign(unsupported.streams[1],{sample_rate:'22050'});
  assert.equal(mpeg2InputEligibility(unsupported).eligible,false);
+});
+
+test('aligned shorter audio requests independent endpoint evidence without relaxing start checks',()=>{
+ const p=probe();
+ Object.assign(p.streams[1],{duration:'29.8'});
+ assert.equal(mpeg2InputEligibility(p).verifyShortAudioEnd,29.8);
+ assert.equal(mpeg2InputReady({...p,displayCadence:cadence(24)}),true);
+ Object.assign(p.streams[1],{start_time:'0.02'});
+ assert.equal(mpeg2InputEligibility(p).eligible,false);
+ Object.assign(p.streams[1],{start_time:'0',duration:'30.2'});
+ assert.equal(mpeg2InputEligibility(p).eligible,false);
+});
+
+test('bounded VFR is a separate MPEG-2 readiness evidence, not a low classification',()=>{
+ const p=probe();
+ const points=Array.from({length:70},(_,i)=>({pts:i/30+Math.floor(i/2)/60,progressive:true}));
+ const displayCadence=classifyDisplayCadence(points);
+ assert.equal(displayCadence.cadence,'unknown');
+ assert.equal(displayCadence.timing,'bounded-vfr');
+ assert.equal(mpeg2InputReady({...p,displayCadence}),true);
+ for(const [timestamp,timing] of [[points[14].pts,'duplicate'],[points[14].pts-.01,'reversed'],[points[14].pts+.2,'gap']] as const){
+  const invalid=classifyDisplayCadence(points.map((f,i)=>i===15?{...f,pts:timestamp}:f));
+  assert.equal(invalid.timing,timing);
+  assert.equal(mpeg2InputReady({...p,displayCadence:invalid}),false);
+ }
 });
 
 test('MPEG-2 diagnostics keep observed high cadence separate from historical eligibility and output grid',()=>{

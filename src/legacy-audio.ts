@@ -2,10 +2,37 @@ import {promises as fs} from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {ffmpeg} from './prepare-executor.js';
+import {execute,ffmpeg} from './prepare-executor.js';
 import {snapshotHash,type Fingerprint} from './playback-shadow.js';
 import {readShadowJson,saveShadowJson} from './playback-shadow-store.js';
 import {AudioEndpointEvidence} from './audio-endpoint-evidence.js';
+import {JitAudioClock} from './jit-audio-clock.js';
+import {headerFrameRate} from './display-cadence.js';
+
+/** Decode a local terminal window. Keep native PCM timing and never fall
+ * back to a sequential scan when the source index cannot prove the tail. */
+export async function verifyShortAudioEndpoint(source:Fingerprint,declared:number,stream:any,signal?:AbortSignal) {
+ const anchor=Math.max(0,declared-2),rate=Number(stream.sample_rate);
+ const verifySource=async()=>{const st=await fs.stat(source.path);assert.ok(st.size===source.size&&st.mtimeMs===source.mtimeMs,'Stale short audio endpoint source');};
+ signal?.throwIfAborted();await verifySource();
+ const {stderr}=await execute(ffmpeg(),['-hide_banner','-nostdin','-nostats','-v','info','-xerror','-copyts',
+  ...(anchor>0?['-ss',String(anchor)]:[]),'-i',source.path,'-map','0:a:0','-vn','-sn','-dn',
+  '-af','asettb=1/'+rate+',ashowinfo','-to',String(anchor+8),'-f','null','-'],
+  {windowsHide:true,timeout:3000,maxBuffer:512*1024,signal});
+ assert.ok(!/^\[(?:aist#|dec:|mp3|aac|ac3)[^\r\n]*\b(?:error|header missing|invalid data|corrupt)\b/im.test(stderr),'Unverified short audio decoder diagnostics');
+ const clock=new JitAudioClock(rate,Math.max(2/rate,Math.min(.003,2*(headerFrameRate(stream.time_base)??0))));
+ let first:number|undefined,end=0;
+ for(const [,i,pts,hz,samples] of stderr.matchAll(/\bn:(\d+) pts:([+-]?\d+) pts_time:\S+ fmt:\S+ channels:\d+ chlayout:\S+ rate:(\d+) nb_samples:(\d+)/g)){
+  const seconds=Number(pts)/rate;
+  assert.equal(Number(i),clock.frames,'Missing decoded short audio frame');
+  clock.push(seconds,Number(samples),Number(hz));
+  first??=seconds;end=seconds+Number(samples)/rate;
+ }
+ assert.ok(first!==undefined&&first>=anchor-.064&&end-first>=.5&&end<anchor+6&&Math.abs(end-declared)<=.064,
+  'Decoded short audio endpoint disagrees with declared duration');
+ await verifySource();signal?.throwIfAborted();
+ return {end,first,frames:clock.frames};
+}
 
 const VERSION='decoded-audio-end-v4-terminal-evidence';
 /** Audio-only endpoint evidence, requested lazily near EOF. WMA decoder frames
