@@ -1,5 +1,5 @@
 import {AAC_ORIGIN_FILTER} from './mp4-aac-origin.js';
-import {COMPATIBLE_CONTAINER_CFR} from './compatible-container-cfr.js';
+import {COMMON_AVC_CFR,COMPATIBLE_CONTAINER_CFR} from './compatible-container-cfr.js';
 import {receiverCfrFirstTick,type ReceiverCfr} from './receiver-cfr-trial.js';
 import assert from 'node:assert/strict';
 import type {JitSeekPlan} from './jit-seek.js';
@@ -57,9 +57,11 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
  }
  if(transforms.aspectFit)a[a.indexOf('-vf')+1]=a[a.indexOf('-vf')+1].replace('scale=1920:1080:flags=lanczos',"scale=w='if(gt(dar,16/9),1920,trunc(1080*dar/2)*2)':h='if(gt(dar,16/9),trunc(1920/dar/2)*2,1080)':flags=lanczos,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1");
  if(transforms.fullRange){a[a.indexOf('-vf')+1]=a[a.indexOf('-vf')+1].replace('flags=lanczos','flags=lanczos:in_range=pc:out_range=tv');a.splice(a.indexOf('-f'),0,'-color_range','tv');}
- a[a.indexOf('-vf')+1]='showinfo=checksum=0,'+(transforms.deinterlace?'bwdif=mode=send_frame:parity=auto:deint=all,':'')+a[a.indexOf('-vf')+1];
+ const deinterlace=transforms.deinterlace?'bwdif=mode=send_frame:parity=auto:deint=all,':'';
+ const audit='showinfo=checksum=0,';
+ a[a.indexOf('-vf')+1]=(transforms.receiverCfr===COMMON_AVC_CFR?deinterlace+audit:audit+deinterlace)+a[a.indexOf('-vf')+1];
  if(transforms.receiverCfr){
-   assert.ok(['receiver-cfr-30000-1001-v1','receiver-wmv3-cfr-30000-1001-trial-v1','receiver-h264-avi-cfr-30000-1001-trial-v1',COMPATIBLE_CONTAINER_CFR].includes(transforms.receiverCfr));
+   assert.ok(['receiver-cfr-30000-1001-v1','receiver-wmv3-cfr-30000-1001-trial-v1','receiver-h264-avi-cfr-30000-1001-trial-v1',COMPATIBLE_CONTAINER_CFR,COMMON_AVC_CFR].includes(transforms.receiverCfr));
   assert.ok(!clock,'Receiver CFR and source clock reconstruction are distinct policies');
   const start=receiverCfrFirstTick(seek?.firstVideoTicks??0)/90000;
   a[a.indexOf('-vf')+1]+=(seek?`,fps=30000/1001:round=near:start_time=${start}`:',fps=30000/1001:round=near')+`,trim=end=${seconds}`;

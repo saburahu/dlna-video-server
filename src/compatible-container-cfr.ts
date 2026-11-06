@@ -1,3 +1,4 @@
+import {LEGACY_VIDEO_DECODERS} from './source-codecs.js';
 /** Video cadence eligibility for the measured container/decoder combinations.
  * This does not admit a source, enroll audio, or assert clean decoded pixels.
  * The normal JIT/source/receiver gates and pre-fps runtime audit remain required. */
@@ -17,4 +18,25 @@ export function compatibleContainerCfrInput(p:any):'wmv3-matroska-sd-24'|'h264-m
  // policy is being extended to arbitrary HD/UHD/rates/interlaced H.264.
  if(formats.includes('mp4')&&v.codec_name==='h264'&&v.profile==='High'&&v.level>0&&v.level<=41&&v.width===1920&&v.height===1080&&v.field_order==='progressive'&&
  audio.every((a:any)=>a.codec_name==='aac'&&a.profile==='LC'&&a.channels===2&&Number(a.sample_rate)===48000))return 'h264-mp4-1080p-24';
+}
+
+
+export const COMMON_AVC_CFR='common-avc-30000-1001-v1' as const;
+
+/** Select the display grid for an already admitted AVC transcode. Header rates
+ * estimate the source class; FFmpeg maps actual presentation timestamps onto
+ * the grid during playback. No receiver identity or audio layout is consulted. */
+export function commonAvcCadence(probe:any,avc:boolean):typeof COMMON_AVC_CFR|undefined {
+ if(!avc)return;
+ const videos=probe?.streams?.filter((stream:any)=>stream.codec_type==='video')??[];
+ const video=videos[0];
+ if(videos.length!==1||video.disposition?.attached_pic)return;
+ const unknownScan=video.field_order===undefined||video.field_order==='unknown';
+ // Unknown legacy input follows the existing frame-preserving bwdif path.
+ if(video.field_order!=='progressive'&&!(unknownScan&&(LEGACY_VIDEO_DECODERS as readonly string[]).includes(video.codec_name)))return;
+ const rate=video.avg_frame_rate&&video.avg_frame_rate!=='0/0'?video.avg_frame_rate:video.r_frame_rate;
+ if(typeof rate!=='string'||!/^\d+\/\d+$/.test(rate))return;
+ const [n,d]=rate.split('/').map(Number);
+ if(!Number.isSafeInteger(n)||!Number.isSafeInteger(d)||d<=0)return;
+ if(n/d>=23.9&&n/d<=30.1)return COMMON_AVC_CFR;
 }

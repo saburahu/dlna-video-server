@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {promises as fs} from 'node:fs';
-import {compatibleContainerCfrInput,COMPATIBLE_CONTAINER_CFR} from '../src/compatible-container-cfr.js';
+import {compatibleContainerCfrInput,COMPATIBLE_CONTAINER_CFR,commonAvcCadence,COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
 import {automaticReceiverCfr,receiverPlaybackProfile,AutomaticCfrInputAudit} from '../src/receiver-playback-profile.js';
 import {receiverVideoCfrTrial} from '../src/receiver-wmv-cfr-trial.js';import {jitArguments} from '../src/jit-stream.js';import {snapshotHash,type CapabilitySnapshot} from '../src/playback-shadow.js';
 const a:any={format:{format_name:'matroska,webm'},streams:[{index:0,codec_type:'video',codec_name:'wmv3',profile:'Main',pix_fmt:'yuv420p',width:640,height:480,avg_frame_rate:'2997/125',time_base:'1/1000'}, {index:1,codec_type:'audio',codec_name:'ac3',channels:6,channel_layout:'5.1(side)',sample_rate:'48000'},{index:2,codec_type:'audio',codec_name:'vorbis',channels:2,sample_rate:'48000'}]};
@@ -47,4 +47,35 @@ test('retired full-file cadence verdict cannot authorize legacy playback',()=>{
  Object.assign(p.streams[0],{avg_frame_rate:'49/2',r_frame_rate:'120/1'});
  p.mp4CfrCadence='packet-grid-v1';
  assert.equal(automaticReceiverCfr(cap(false,'55X9900R'),p,true),undefined);
+});
+
+
+test('common AVC output cadence uses scan/rate rather than container, audio or an old proof',()=>{
+ const p=structuredClone(b);
+ for(const [format,codec,scan] of [['avi','msmpeg4v3',undefined],['asf','wmv3','unknown'],['matroska','h264','progressive'],['mp4','h264','progressive']]){
+  p.format.format_name=format;
+  Object.assign(p.streams[0],{codec_name:codec,field_order:scan});
+  p.streams[1].codec_name='mp3';p.streams[1].sample_rate='24000';
+  for(const rate of ['24000/1001','24/1','49/2','25/1','152480000/5819647','30000/1001','30/1']){
+   Object.assign(p.streams[0],{avg_frame_rate:rate,r_frame_rate:'120/1'});
+   assert.equal(commonAvcCadence(p,true),COMMON_AVC_CFR);
+   assert.equal(commonAvcCadence(p,false),undefined);
+  }
+ }
+ for(const rate of ['50/1','60000/1001','60/1','120000/1001','0/0','invalid']){
+  p.streams[0].avg_frame_rate=rate;
+  assert.equal(commonAvcCadence(p,true),undefined);
+ }
+ p.streams[0].avg_frame_rate='24/1';p.streams[0].field_order='tt';
+ assert.equal(commonAvcCadence(p,true),undefined);
+});
+
+test('common CFR matches the existing encoder recipe and audio for a frame-preserving legacy source',()=>{
+ const transforms={deinterlace:true,aspectFit:true,resample:true};
+ const old=jitArguments('synthetic.avi',2989,2,undefined,undefined,undefined,{...transforms,receiverCfr:'receiver-cfr-30000-1001-v1'});
+ const current=jitArguments('synthetic.avi',2989,2,undefined,undefined,undefined,{...transforms,receiverCfr:COMMON_AVC_CFR});
+ const vf=current.indexOf('-vf')+1;
+ assert.ok(current[vf].startsWith('bwdif=mode=send_frame:parity=auto:deint=all,showinfo=checksum=0,'));
+ current[vf]=current[vf].replace('bwdif=mode=send_frame:parity=auto:deint=all,showinfo=checksum=0,','showinfo=checksum=0,bwdif=mode=send_frame:parity=auto:deint=all,');
+ assert.deepEqual(current,old);
 });

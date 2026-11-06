@@ -1,3 +1,4 @@
+import {COMMON_AVC_CFR} from './compatible-container-cfr.js';
 import {automaticDualAudioPermission} from './receiver-playback-profile.js';
 import assert from 'node:assert/strict';
 import {snapshotHash,type CapabilitySnapshot,type Fingerprint} from './playback-shadow.js';
@@ -51,7 +52,7 @@ export function selectDualAudio(permissions:readonly DualAudioPermission[]|undef
   if(scope.h264AviCfrRequired!==undefined){
    const same=(a:Fingerprint,b:Fingerprint)=>a?.path===b?.path&&a?.size===b?.size&&a?.mtimeMs===b?.mtimeMs;
    if(!Array.isArray(scope.h264AviCfrRequired)||!scope.h264AviCfrRequired.every(f=>scope.fingerprints.filter(g=>same(f,g)).length===1))return no('dual-audio-invalid-cfr-source-scope');
-   if(scope.h264AviCfrRequired.some(f=>same(f,fingerprint))&&receiverCfr!=='receiver-h264-avi-cfr-30000-1001-trial-v1')return no('dual-audio-source-requires-validated-h264-avi-cfr');
+   if(scope.h264AviCfrRequired.some(f=>same(f,fingerprint))&&receiverCfr!=='receiver-h264-avi-cfr-30000-1001-trial-v1'&&receiverCfr!==COMMON_AVC_CFR)return no('dual-audio-source-requires-validated-h264-avi-cfr');
   }
  }
  if(audio.length!==2||videos.length!==1||new Set(probe.streams.map((s:any)=>s.index)).size!==probe.streams.length||!probe.streams.every((s:any)=>Number.isSafeInteger(s.index)&&s.index>=0))return no('dual-audio-stream-layout-unverified');
