@@ -1,3 +1,4 @@
+import {headerFrameRate, singleVideo} from './display-cadence.js';
 import {LEGACY_VIDEO_DECODERS} from './source-codecs.js';
 /** Video cadence eligibility for the measured container/decoder combinations.
  * This does not admit a source, enroll audio, or assert clean decoded pixels.
@@ -23,20 +24,18 @@ export function compatibleContainerCfrInput(p:any):'wmv3-matroska-sd-24'|'h264-m
 
 export const COMMON_AVC_CFR='common-avc-30000-1001-v1' as const;
 
-/** Select the display grid for an already admitted AVC transcode. Header rates
- * estimate the source class; FFmpeg maps actual presentation timestamps onto
- * the grid during playback. No receiver identity or audio layout is consulted. */
+/** Select a fixed AVC grid from the source-versioned catalog snapshot. */
 export function commonAvcCadence(probe:any,avc:boolean):typeof COMMON_AVC_CFR|undefined {
  if(!avc)return;
- const videos=probe?.streams?.filter((stream:any)=>stream.codec_type==='video')??[];
- const video=videos[0];
- if(videos.length!==1||video.disposition?.attached_pic)return;
- const unknownScan=video.field_order===undefined||video.field_order==='unknown';
- // Unknown legacy input follows the existing frame-preserving bwdif path.
- if(video.field_order!=='progressive'&&!(unknownScan&&(LEGACY_VIDEO_DECODERS as readonly string[]).includes(video.codec_name)))return;
- const rate=video.avg_frame_rate&&video.avg_frame_rate!=='0/0'?video.avg_frame_rate:video.r_frame_rate;
- if(typeof rate!=='string'||!/^\d+\/\d+$/.test(rate))return;
- const [n,d]=rate.split('/').map(Number);
- if(!Number.isSafeInteger(n)||!Number.isSafeInteger(d)||d<=0)return;
- if(n/d>=23.9&&n/d<=30.1)return COMMON_AVC_CFR;
+ const video=singleVideo(probe);
+ if(!video)return;
+ if(video.field_order && !['unknown','progressive'].includes(video.field_order))return;
+ const observation=probe.displayCadence;
+ if(observation?.version===1)return observation.cadence==='low'?COMMON_AVC_CFR:undefined;
+ // Old catalog entries retain their established low-rate route until re-probed.
+ if(video.field_order!=='progressive'&&!(LEGACY_VIDEO_DECODERS as readonly string[]).includes(video.codec_name))return;
+ const average=headerFrameRate(video.avg_frame_rate);
+ const nominal=headerFrameRate(video.r_frame_rate);
+ const rate=average??nominal;
+ if(rate!==undefined&&rate>=23.9&&rate<=30.1&&(nominal===undefined||nominal<=30.1))return COMMON_AVC_CFR;
 }

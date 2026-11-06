@@ -1,3 +1,4 @@
+import {observeOpeningCadence, singleVideo} from './display-cadence.js';
 import {sourceProtection} from './source-protection.js';
 import {inspectWebp} from './webp-metadata.js';
 import {installedWebpDecoder} from './image-delivery.js';
@@ -15,12 +16,13 @@ export const DEFAULT_SCAN_INTERVAL_MS=30*60*1000;
 export interface RecordingScanState {file:string;size:number;mtimeMs:number}
 export function compactCatalogProbe(probe:any){
  const fields=['index','codec_type','codec_name','profile','level','coded_width','coded_height','width','height','pix_fmt','field_order','channels','channel_layout','sample_rate','time_base','r_frame_rate','avg_frame_rate','start_time','duration','tags','disposition','sample_aspect_ratio','display_aspect_ratio','bits_per_raw_sample','color_range','color_space','color_transfer','color_primaries','side_data_list'];
- return {colorMetadataVersion:2,...(sourceProtection(probe)?{protection:sourceProtection(probe)}:{}),format:{duration:probe.format?.duration,format_name:probe.format?.format_name,start_time:probe.format?.start_time},executionDecoders:probe.executionDecoders,inputPictureStructure:probe.inputPictureStructure,inputPictureStructureEvidence:probe.inputPictureStructureEvidence,streams:(probe.streams??[]).map((s:any)=>Object.fromEntries(fields.filter(k=>s[k]!==undefined).map(k=>[k,s[k]])))};
+ return {colorMetadataVersion:2,...(sourceProtection(probe)?{protection:sourceProtection(probe)}:{}),format:{duration:probe.format?.duration,format_name:probe.format?.format_name,start_time:probe.format?.start_time},executionDecoders:probe.executionDecoders,inputPictureStructure:probe.inputPictureStructure,inputPictureStructureEvidence:probe.inputPictureStructureEvidence,displayCadence:probe.displayCadence,streams:(probe.streams??[]).map((s:any)=>Object.fromEntries(fields.filter(k=>s[k]!==undefined).map(k=>[k,s[k]])))};
 }
 /** Independent cooperative low-priority worker. SQL pending queue, one bounded header probe at a time. */
 export function createCatalogBackground(directory:string,folders:()=>string[],trace:(event:string,detail:unknown)=>void,
- dependencies:{probe?:typeof inspectJitMetadata;busy?:()=>boolean;recordings?:(inventory:RecordingInventory)=>Promise<unknown>;recordingState?:()=>RecordingScanState[]}={}){
+ dependencies:{probe?:typeof inspectJitMetadata;observeCadence?:typeof observeOpeningCadence;busy?:()=>boolean;recordings?:(inventory:RecordingInventory)=>Promise<unknown>;recordingState?:()=>RecordingScanState[]}={}){
  const probe=dependencies.probe??inspectJitMetadata;
+ const observeCadence=dependencies.observeCadence??(dependencies.probe?undefined:observeOpeningCadence);
  let db:MediaIndex|undefined,timer:ReturnType<typeof setTimeout>|undefined,job:Promise<void>|undefined,controller:AbortController|undefined;
  let closed=false,lastScan=0,requested=0,completed=0,skipProbeThrough=0,scanController:AbortController|undefined;
  let previousTs:RecordingScanState[]=[];
@@ -33,7 +35,7 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
   const p=await policy();if(closed)return;stats.scanIntervalMs=p?.scanIntervalMs??DEFAULT_SCAN_INTERVAL_MS;stats.automaticEnabled=p?.enabled===true;
   if(!p?.enabled&&!force){stats.running=false;stats.queued=0;return;}
   new DiagnosticLog(directory).assertSeparate(folders());
-  db??=await openMediaIndex(directory);if(!stats.running){db.recoverProbes();db.queueHeaderProbes();stats.running=true;}
+  db??=await openMediaIndex(directory);if(!stats.running){db.recoverProbes();db.queueHeaderProbes();db.queueCadenceRefresh();stats.running=true;}
   if(force||Date.now()-lastScan>=Math.max(1000,stats.scanIntervalMs)){
    if(!force&&dependencies.busy?.()){stats.deferredReason='playback-active';return;}
    stats.deferredReason=null;stats.scanState='scanning';stats.lastScanStartedAt=new Date().toISOString();stats.lastError=null;
@@ -56,8 +58,11 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
   stats.active=1;stats.maxConcurrent=Math.max(stats.maxConcurrent,stats.active);
   try{
    const result=r.container==='webp'?{probe:{image:await inspectWebp(r.path,controller.signal),imageDecoderAvailable:await installedWebpDecoder()},cacheHit:false}:await probe(directory,{path:r.path,size:r.size,mtimeMs:r.mtimeMs},controller.signal);
+   const video=singleVideo(result.probe);
+   const cadence=video&&(!video.field_order||['progressive','unknown'].includes(video.field_order))
+    ?await observeCadence?.(r.path,controller.signal):undefined;
    const current=await stat(r.path);assert.ok(current.size===r.size&&current.mtimeMs===r.mtimeMs,'Source changed during metadata probe');
-   const began=performance.now(),metadata=r.container==='webp'?result.probe:compactCatalogProbe(result.probe);
+   const began=performance.now(),metadata=r.container==='webp'?result.probe:compactCatalogProbe({...result.probe,displayCadence:cadence});
    const saved=db.setMetadata(r.objectId,{path:r.path,size:r.size,mtimeMs:r.mtimeMs},metadata,r.container==='webp'?0:Number(metadata.format.duration));
    stats.metadataUpdateMs+=performance.now()-began;stats.probed++;if(result.cacheHit)stats.cacheHits++;
    trace('CATALOG_METADATA',{sourceId:r.objectId,cacheHit:result.cacheHit,saved,updateId:db.updateId});

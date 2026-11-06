@@ -55,7 +55,9 @@ export function automaticReceiverCfr(cap:CapabilitySnapshot|undefined,p:any,avc:
 export class AutomaticCfrInputAudit {
  frames=0;last:number|undefined;concealmentWarnings=0;preRollDecodeWarnings=0;maxIntervalSeconds=0;intervalsOver100ms=0;
  private pendingDecodeError=false;
- constructor(readonly presentationStart=0,private readonly interval?:(previous:number,current:number)=>void){}
+ private denseIntervals=0;
+ highCadenceObserved=false;
+ constructor(readonly presentationStart=0,private readonly interval?:(previous:number,current:number)=>void,private readonly highCadence?:(at:number)=>void){}
  finish(){assert.ok(this.frames>0,'No audited input pictures');assert.ok(!this.pendingDecodeError,'Unresolved terminal video decode failure');}
  push(line:string){
   const audioDiagnostic=/\[aist#|\[dec:(?:mp3|aac|wma)/i.test(line);
@@ -73,7 +75,10 @@ export class AutomaticCfrInputAudit {
   assert.equal(Number(m[1]),this.frames++,'Input frame audit sequence');assert.equal(m[3],'P','Interlaced input outside automatic CFR scope');
   const t=Number(m[2]);assert.ok(Number.isFinite(t));
   if(this.pendingDecodeError){assert.ok(t<this.presentationStart,'Automatic CFR refuses a decode failure in the retained presentation range');this.preRollDecodeWarnings++;this.pendingDecodeError=false;}
-  if(this.last!==undefined){assert.ok(t>this.last&&t-this.last<2,'Input PTS reversal/duplicate/gap: CFR must not hide missing pictures');this.maxIntervalSeconds=Math.max(this.maxIntervalSeconds,t-this.last);if(t-this.last>.1){this.intervalsOver100ms++;this.interval?.(this.last,t);}}
+  if(this.last!==undefined){assert.ok(t>this.last&&t-this.last<2,'Input PTS reversal/duplicate/gap: CFR must not hide missing pictures');this.maxIntervalSeconds=Math.max(this.maxIntervalSeconds,t-this.last);
+   this.denseIntervals=t-this.last<1/36?this.denseIntervals+1:0;
+   if(this.denseIntervals===8&&!this.highCadenceObserved){this.highCadenceObserved=true;this.highCadence?.(t);}
+   if(t-this.last>.1){this.intervalsOver100ms++;this.interval?.(this.last,t);}}
   this.last=t;
   }
  }

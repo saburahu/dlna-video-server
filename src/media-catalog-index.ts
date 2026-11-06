@@ -1,3 +1,4 @@
+import {needsCadenceRefresh} from './display-cadence.js';
 import path from 'node:path';
 import {promises as fs} from 'node:fs';
 import type {DatabaseSync} from 'node:sqlite';
@@ -88,6 +89,11 @@ export class MediaIndex {
  }
  recoverProbes(){this.db.exec("UPDATE media SET probe_status='pending' WHERE probe_status='probing'");}
  queueHeaderProbes(){this.db.exec("UPDATE media SET probe_status='pending',probe_attempts=0 WHERE availability='available' AND probe_status='ready' AND json_valid(metadata) AND coalesce(json_extract(metadata,'$.colorMetadataVersion'),0)<2 AND EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s WHERE (instr(','||coalesce(json_extract(metadata,'$.format.format_name'),'')||',',',mp4,')>0 AND json_extract(s.value,'$.codec_name')='h264' OR instr(','||coalesce(json_extract(metadata,'$.format.format_name'),'')||',',',matroska,')>0 AND json_extract(s.value,'$.codec_name')='hevc'))");this.db.exec("UPDATE media SET probe_status='pending',probe_attempts=0 WHERE probe_status='ready' AND json_valid(metadata) AND json_extract(metadata,'$.inputPictureStructureEvidence') IS NULL AND EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s WHERE json_extract(s.value,'$.codec_name')='hevc' AND json_extract(s.value,'$.field_order') IS NULL)");}
+ queueCadenceRefresh(){
+  this.db.function('needs_cadence_refresh', {deterministic:true}, metadata => typeof metadata==='string'&&needsCadenceRefresh(JSON.parse(metadata))?1:0);
+  this.db.exec(`UPDATE media SET probe_status='pending',probe_attempts=0 WHERE availability='available'
+   AND probe_status='ready' AND CASE WHEN json_valid(metadata) THEN needs_cadence_refresh(metadata) ELSE 0 END`);
+ }
  probeStarted(r:CatalogRow){return Number(this.db.prepare("UPDATE media SET probe_status='probing',probe_attempts=probe_attempts+1 WHERE id=? AND analysis_key=? AND availability='available'").run(r.objectId,r.analysisKey).changes)>0;}
  probeFailed(r:CatalogRow,error:string,cancelled=false){this.db.prepare("UPDATE media SET probe_status=?,probe_retry_at=?,probe_error=?,probe_attempts=max(0,probe_attempts-?) WHERE id=? AND analysis_key=?").run(cancelled?'pending':'failed',Date.now()+60000*Math.max(1,(r.probeAttempts??0)+1),error.slice(0,1024),cancelled?1:0,r.objectId,r.analysisKey);}
  position(id:string){const r=this.db.prepare("SELECT path_key FROM media WHERE id=? AND availability='available' AND container!='webp'").get(id);if(!r)return;return Number(this.db.prepare("SELECT count(*) n FROM media WHERE availability='available' AND container!='webp' AND (path_key<? OR (path_key=? AND id<?))").get(r.path_key,r.path_key,id)!.n);}

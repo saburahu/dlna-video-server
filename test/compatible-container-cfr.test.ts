@@ -57,11 +57,13 @@ test('common AVC output cadence uses scan/rate rather than container, audio or a
   Object.assign(p.streams[0],{codec_name:codec,field_order:scan});
   p.streams[1].codec_name='mp3';p.streams[1].sample_rate='24000';
   for(const rate of ['24000/1001','24/1','49/2','25/1','152480000/5819647','30000/1001','30/1']){
-   Object.assign(p.streams[0],{avg_frame_rate:rate,r_frame_rate:'120/1'});
+   Object.assign(p.streams[0],{avg_frame_rate:rate,r_frame_rate:rate});
    assert.equal(commonAvcCadence(p,true),COMMON_AVC_CFR);
    assert.equal(commonAvcCadence(p,false),undefined);
   }
  }
+ Object.assign(p.streams[0],{avg_frame_rate:'24/1',r_frame_rate:'120/1'});
+ assert.equal(commonAvcCadence(p,true),undefined,'Conflicting header rates require observed display cadence');
  for(const rate of ['50/1','60000/1001','60/1','120000/1001','0/0','invalid']){
   p.streams[0].avg_frame_rate=rate;
   assert.equal(commonAvcCadence(p,true),undefined);

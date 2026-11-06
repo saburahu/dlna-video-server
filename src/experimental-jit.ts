@@ -295,12 +295,14 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           assert.ok(actual&&JSON.stringify(actual.execution.transport)===JSON.stringify(p.policy.profiles.find(v=>v.id===p.targetProfile)!.transport.value), 'Advertised target cannot execute');
           stage('CATALOG_DECISION_CONFIRMED',{strategy:actual.execution.strategy,transforms:actual.execution.transforms,targetProfile:p.targetProfile,verification:actual.verification});
         }
-        const receiverCfr=commonAvcCadence(inspected.probe,!isMpeg2JitTarget(selected.profile));
+        // The opening observation belongs to the same catalog revision that selected the Browse binding.
+        const playbackProbe={...inspected.probe,displayCadence:entry.lightweightProbe?.displayCadence};
+        const receiverCfr=commonAvcCadence(playbackProbe,!isMpeg2JitTarget(selected.profile));
         const dual=selectDualAudio(p.dualAudioPermissions,cap,inspected.probe,p.targetProfile,isMpeg2JitTarget(selected.profile),!!p._admission?.binding,entry.fingerprint,receiverCfr,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').dualAudio);
         assert.equal(dualAudioBinding(receiverCfrBinding(wmaInputBinding(p._admission?.binding,scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,inspected.probe)),receiverCfr),dual.plan),advertised.clientBinding,'Receiver audio/CFR admission changed between Browse and GET');
         stage('WMA_INPUT_SELECTION',{scoped:!!scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,inspected.probe),automaticInputPolicy:p.automaticClients?.wmaInputs,technicalAdmission:automaticWmaProInput(inspected.probe,cap,p.targetProfile,p.automaticClients?.wmaInputs,p.wmaInputPermissions,entry.fingerprint,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').wmaProInput),clock:'unchanged existing conversion; input permission does not enable common PCM/index clock'});
         stage('DUAL_AUDIO_SELECTION',{plan:dual.plan,reason:dual.reason,deviceId:cap.deviceId,target:p.targetProfile,otherReceiversUnchanged:true});
-        stage('RECEIVER_CFR_TRIAL',{receiverCfr,scope:receiverCfr?'common AVC; source cadence class and streaming PTS':'retained timing'});
+        stage('RECEIVER_CFR_TRIAL',{receiverCfr,observation:playbackProbe.displayCadence,scope:receiverCfr?'common AVC; source cadence class and streaming PTS':'retained timing'});
         stage('CURRENT_CAPABILITY', { deviceId: cap.deviceId, sinkHash: cap.sinkHash });
         if (res.destroyed) return;
         const timing=p.policy.profiles.find(v=>v.id===p.targetProfile)!.video.value.timing;
@@ -345,7 +347,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
                 assert.deepEqual(current.playbackProfile,cap.playbackProfile,'Receiver playback profile changed');
                 assert.equal(clientPolicy(cached!,remote)?._admission?.binding,p._admission?.binding,'Client admission evidence expired or changed');return current;
               }}:{}),
-              reference: { sourceFingerprint: entry.fingerprint, policy: p.policy, targetProfile: p.targetProfile, capabilitySnapshot: cap }, probe: inspected.probe,
+              reference: { sourceFingerprint: entry.fingerprint, policy: p.policy, targetProfile: p.targetProfile, capabilitySnapshot: cap }, probe: playbackProbe,
               timingAuthorization:chosen.clock?chosen:undefined,
               trace: (category, detail) => {trace(category, { sourceId: entry.objectId, client: remote, detail });if(category==='TIMING_MODEL_ERROR'&&chosen.clock)void rejectJitTiming(directory,chosen,JSON.stringify(detail)).catch(e=>trace('TIMING_CACHE_ERROR',{error:String(e)}));}
             });

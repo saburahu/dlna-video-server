@@ -1,0 +1,83 @@
+import {execute, ffmpeg} from './prepare-executor.js';
+
+export type DisplayCadence = 'low' | 'high' | 'unknown';
+export interface DisplayCadenceEvidence {
+  version: 1;
+  cadence: DisplayCadence;
+  frames: number;
+  spanSeconds: number;
+}
+
+export function headerFrameRate(value: unknown): number | undefined {
+  if (typeof value !== 'string' || !/^\d+\/\d+$/.test(value)) return;
+  const [numerator, denominator] = value.split('/').map(Number);
+  if (numerator > 0 && denominator > 0 && Number.isSafeInteger(numerator) && Number.isSafeInteger(denominator)) {
+    return numerator / denominator;
+  }
+}
+
+export function singleVideo(probe: any) {
+  const video = probe?.streams?.filter((stream: any) => stream.codec_type === 'video') ?? [];
+  return video.length === 1 && !video[0].disposition?.attached_pic ? video[0] : undefined;
+}
+
+export function needsCadenceRefresh(probe: any): boolean {
+  const video = singleVideo(probe);
+  if (!video || probe.displayCadence?.version === 1) return false;
+  if (video.field_order && !['unknown', 'progressive'].includes(video.field_order)) return false;
+  const average = headerFrameRate(video.avg_frame_rate);
+  const nominal = headerFrameRate(video.r_frame_rate);
+  return average === undefined || average > 30.1 || (nominal !== undefined && nominal > 30.1);
+}
+
+/** Inspect decoded presentation times. Pixel equality carries no timing evidence. */
+export function classifyDisplayCadence(frames: readonly {pts: number; progressive: boolean}[]): DisplayCadenceEvidence {
+  const spanSeconds = frames.length > 1 ? frames.at(-1)!.pts - frames[0].pts : 0;
+  const result: DisplayCadenceEvidence = {version: 1, cadence: 'unknown', frames: frames.length, spanSeconds: Math.max(0, spanSeconds || 0)};
+  let high = false;
+  let dense = 0;
+  let irregular = 0;
+  for (const [index, frame] of frames.entries()) {
+    if (!frame.progressive || !Number.isFinite(frame.pts)) return result;
+    if (!index) continue;
+    const interval = frame.pts - frames[index - 1].pts;
+    if (interval <= 0 || interval > 0.125) return result;
+    if (interval < 1 / 36) {
+      dense++;
+      if (dense >= 8) high = true;
+    } else {
+      dense = 0;
+    }
+    if (interval < 1 / 32 || interval > 1 / 22) irregular++;
+  }
+  if (high) return {...result, cadence: 'high'};
+  const rate = (frames.length - 1) / spanSeconds;
+  if (spanSeconds >= 1 && rate >= 22.5 && rate <= 31 && irregular <= Math.max(2, Math.floor(frames.length * 0.05))) {
+    result.cadence = 'low';
+  }
+  return result;
+}
+
+export async function observeOpeningCadence(file: string, signal?: AbortSignal): Promise<DisplayCadenceEvidence> {
+  try {
+    const {stderr} = await execute(ffmpeg(), [
+      '-hide_banner', '-nostdin', '-xerror', '-threads', '1',
+      '-probesize', '4194304', '-analyzeduration', '2000000', '-i', file,
+      '-map', '0:v:0', '-an', '-sn', '-dn', '-filter_threads', '1',
+      '-vf', 'showinfo=checksum=0', '-fps_mode', 'passthrough', '-frames:v', '96', '-t', '4', '-f', 'null', '-',
+    ], {windowsHide: true, timeout: 3000, maxBuffer: 256 * 1024, signal});
+    const timeBase = /config in time_base: (\d+\/\d+)/.exec(stderr);
+    const secondsPerTick = headerFrameRate(timeBase?.[1]);
+    if (secondsPerTick !== undefined) {
+      const records = [...stderr.matchAll(/\bn:\s*(\d+)\s+pts:\s*(\S+)[^\r\n]*?\bi:(\S)/g)].slice(0, 96);
+      if (records.every((record, index) => Number(record[1]) === index)) {
+        return classifyDisplayCadence(records.map(record => ({
+          pts: Number(record[2]) * secondsPerTick, progressive: record[3] === 'P',
+        })));
+      }
+    }
+  } catch {
+    signal?.throwIfAborted();
+  }
+  return classifyDisplayCadence([]);
+}

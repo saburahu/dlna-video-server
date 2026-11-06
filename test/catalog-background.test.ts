@@ -14,7 +14,7 @@ test('5000 asynchronous metadata transitions: bounded SQL queue, restart/cache r
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'catalog-jobs-')),media=path.join(root,'media'),directory=path.join(root,'cache');
  await fs.mkdir(media);await fs.mkdir(directory);await fs.writeFile(path.join(directory,'automatic.json'),JSON.stringify({enabled:true,scanIntervalMs:3600000}));
  await Promise.all(Array.from({length:5000},(_,i)=>fs.writeFile(path.join(media,`日本語-${String(i).padStart(5,'0')}.mkv`),'fixture')));
- let calls=0,active=0,max=0;const jobs=createCatalogBackground(directory,()=>[media],()=>{},{probe:async()=>{calls++;active++;max=Math.max(max,active);await Promise.resolve();active--;return {probe,cacheHit:calls%2===0};}});
+ let calls=0,active=0,max=0;const jobs=createCatalogBackground(directory,()=>[media],()=>{},{probe:async()=>{calls++;active++;max=Math.max(max,active);await Promise.resolve();active--;return {probe,cacheHit:calls%2===0};},observeCadence:async()=>({version:1,cadence:'unknown',frames:0,spanSeconds:0})});
  const catalog=createExperimentalCatalog(directory,()=>{});let db=await openMediaIndex(directory);
  t.after(async()=>{await jobs.stop();await catalog.closeIndex();db.close();await fs.rm(root,{recursive:true,force:true});});
  const began=performance.now();await jobs.runOnce();assert.equal(jobs.status().queued,4999);
@@ -40,4 +40,34 @@ test('failed probe retry budget, source changes, deletion, busy pause and cancel
  await fs.unlink(file);await worker.runOnce(true);assert.equal(db.find(file)?.availability,'missing');assert.equal(worker.status().queued,0);await worker.stop();
  await fs.writeFile(file,'returned');const cancelling=createCatalogBackground(directory,()=>[media],()=>{},{probe:async(_d,_f,signal)=>new Promise((_r,reject)=>signal!.addEventListener('abort',()=>reject(Error('aborted')),{once:true}))});
  const running=cancelling.runOnce();while(!cancelling.status().active)await new Promise(r=>setTimeout(r,5));await cancelling.stop();await running;assert.equal(cancelling.status().active,0);assert.equal(db.find(file)?.probeStatus,'pending');
+});
+
+test('catalog refresh publishes observed cadence once for old conflicting source metadata', async t => {
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'catalog-display-rate-'));
+ const media=path.join(root,'media'),directory=path.join(root,'cache');
+ await fs.mkdir(media);
+ const file=path.join(media,'source.mkv');
+ await fs.writeFile(file,'synthetic fixture');
+ const db=await openMediaIndex(directory);
+ await fs.writeFile(path.join(directory,'automatic.json'),JSON.stringify({enabled:true}));
+ await db.scan([media],directory);
+ const original=db.find(file)!;
+ const metadata=structuredClone(probe);
+ Object.assign(metadata.streams[0],{avg_frame_rate:'120000/1001',r_frame_rate:'24000/1001'});
+ db.setMetadata(original.objectId,original,metadata,1800);
+ let observations=0;
+ const worker=createCatalogBackground(directory,()=>[media],()=>{},{
+  probe:async()=>({probe:metadata,cacheHit:true}),
+  observeCadence:async()=>{observations++;return {version:1,cadence:'low',frames:96,spanSeconds:3.96};},
+ });
+ t.after(async()=>{await worker.stop();db.close();await fs.rm(root,{recursive:true,force:true});});
+ const revision=db.updateId;
+ await worker.runOnce();
+ const updated=db.find(file)!;
+ assert.equal(updated.objectId,original.objectId);
+ assert.deepEqual((updated.metadata as {displayCadence:unknown}).displayCadence,{version:1,cadence:'low',frames:96,spanSeconds:3.96});
+ assert.ok(db.updateId>revision);
+ assert.equal(observations,1);
+ db.queueCadenceRefresh();
+ assert.equal(db.probeQueue(),0);
 });
