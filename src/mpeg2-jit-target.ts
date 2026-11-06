@@ -39,3 +39,18 @@ export function mpeg2JitArguments(source:string,end:number,transforms:{deinterla
 
 /** showinfo is before output PTS restoration; accurate input -ss resets it unless -copyts is used. */
 export function mpeg2AuditPresentationStart(args:readonly string[],seek?:JitSeekPlan){return args.includes('-copyts')?(seek?.firstVideoTicks??0)/90000:0;}
+
+/** Isolated experiment. Pair consecutive pictures on a 59.94 Hz grid, after
+ * geometry conversion while the pictures are still progressive. */
+export function mpeg2FieldTrialArguments(original:readonly string[],seek:boolean) {
+ const args=[...original],filter=args.indexOf('-vf')+1;
+ const frameGrid='fps=30000/1001'+(seek?':start_time=0':'')+',setfield=tff,format=yuv420p';
+ assert.ok(filter>0&&args[filter].endsWith(frameGrid),'Unexpected MPEG-2 trial graph');
+ const prefix=args[filter].slice(0,-frameGrid.length);
+ const geometry=MPEG2_DISPLAY_FIT+',scale=1440:1080,setsar=4/3,';
+ assert.ok(prefix.endsWith(geometry));
+ // A final unpaired field uses the last picture again, rather than dropping it.
+ args[filter]=prefix.slice(0,-geometry.length)+'fps=60000/1001'+(seek?':start_time=0':'')+','+geometry+
+  'format=yuv420p,tpad=stop_mode=clone:stop=1,tinterlace=mode=interleave_top:flags=vlpf';
+ return args;
+}

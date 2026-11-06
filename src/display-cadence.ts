@@ -10,6 +10,7 @@ export interface DisplayCadenceEvidence {
   retryAfter?: number;
   timing?: 'regular' | 'bounded-vfr' | 'dense' | 'duplicate' | 'reversed' | 'gap' |
     'interlaced' | 'missing-pts' | 'short' | 'outside-envelope' | 'unavailable';
+  intervals?: {approximate: Partial<Record<'24'|'30'|'50'|'60'|'120'|'other',number>>; dense:number; longestDenseRun:number};
 }
 
 export function headerFrameRate(value: unknown): number | undefined {
@@ -54,20 +55,28 @@ export function classifyDisplayCadence(frames: readonly {pts: number; progressiv
   let high = false;
   let dense = 0;
   let irregular = 0;
+  const approximate: NonNullable<DisplayCadenceEvidence['intervals']>['approximate']={};
+  let denseCount=0,longestDenseRun=0;
   for (const [index, frame] of frames.entries()) {
   if (!Number.isFinite(frame.pts)) return {...result,timing:'missing-pts'};
   if (!frame.progressive) return {...result,timing:'interlaced'};
     if (!index) continue;
     const interval = frame.pts - frames[index - 1].pts;
     if (interval <= 0 || interval > 0.125) return {...result,timing:interval===0?'duplicate':interval<0?'reversed':'gap'};
+    const rate=[24,30,50,60,120].find(fps=>Math.abs(interval*fps-1)<=.015);
+    const band=rate===undefined?'other':String(rate) as keyof typeof approximate;
+    approximate[band]=(approximate[band]??0)+1;
     if (interval < 1 / 36) {
       dense++;
+      denseCount++;
+      longestDenseRun=Math.max(longestDenseRun,dense);
       if (dense >= 8) high = true;
     } else {
       dense = 0;
     }
     if (interval < 1 / 32 || interval > 1 / 22) irregular++;
   }
+  if(frames.length>1)result.intervals={approximate,dense:denseCount,longestDenseRun};
   if (high) return {...result, cadence: 'high',timing:'dense'};
   const rate = (frames.length - 1) / spanSeconds;
   if (spanSeconds >= 1 && rate >= 22.5 && rate <= 31 && irregular <= Math.max(2, Math.floor(frames.length * 0.05))) {

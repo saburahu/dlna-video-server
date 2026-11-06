@@ -101,7 +101,7 @@ export function mpeg2InputDiagnostics(probe:any,advertised:boolean,input=mpeg2In
  return {
   input,advertised,preparation,
   decode:{protected:!!(probe&&sourceProtection(probe)),video:decoder(video,JIT_VIDEO_DECODERS),audio:audio.map((s:any)=>decoder(s,JIT_AUDIO_DECODERS))},
-  cadence:{classification:cadence,timing:observation?.timing,observation:observation?.failure??(observation?'complete':'unobserved'),requiresLow:!!input.requiresLowCadence,
+  cadence:{classification:cadence,timing:observation?.timing,intervals:observation?.intervals,observation:observation?.failure??(observation?'complete':'unobserved'),requiresLow:!!input.requiresLowCadence,
    average:headerFrameRate(video?.avg_frame_rate),nominal:headerFrameRate(video?.r_frame_rate)},
   audio:{tracks:audio.map((s:any)=>({index:s.index,codec:s.codec_name,rate:Number(s.sample_rate),resample:Number(s.sample_rate)!==MPEG2_OUTPUT_AUDIO_RATE,
    generalChecks:generalAudioChecks(s,start,duration)})),mappingRequiresConfirmation:audio.length>1},

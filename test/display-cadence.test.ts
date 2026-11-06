@@ -4,9 +4,36 @@ import {classifyDisplayCadence, needsCadenceRefresh} from '../src/display-cadenc
 import {COMMON_AVC_CFR, commonAvcCadence} from '../src/compatible-container-cfr.js';
 import {jitArguments} from '../src/jit-stream.js';
 import {AutomaticCfrInputAudit} from '../src/receiver-playback-profile.js';
+import {mpeg2FieldTrialArguments,mpeg2JitArguments,mpeg2Seek} from '../src/mpeg2-jit-target.js';
 
 const frames = (fps: number, count = 96, start = 0) =>
   Array.from({length: count}, (_, index) => ({pts: start + index / fps, progressive: true}));
+
+test('opening cadence details distinguish mixed density from sustained field-rate input',()=>{
+ const a=frames(24000/1001,48),b=frames(60000/1001,48,a.at(-1)!.pts+1001/60000);
+ const mixed=classifyDisplayCadence([...a,...b]);
+ assert.equal(mixed.cadence,'high');
+ assert.deepEqual(mixed.intervals,{approximate:{24:47,60:48},dense:48,longestDenseRun:48});
+ for(const [rate,band] of [[30000/1001,'30'],[50,'50'],[60000/1001,'60'],[120,'120']] as const){
+  const evidence=classifyDisplayCadence(frames(rate));
+  assert.equal(evidence.intervals?.approximate[band],95);
+ }
+ const broken=classifyDisplayCadence([...a,{...a.at(-1)!}]);
+ assert.equal(broken.timing,'duplicate');
+ assert.equal(broken.intervals,undefined);
+});
+
+test('isolated MPEG-2 field pairing only changes the picture filter and audits discontinuities',()=>{
+ const normal=mpeg2JitArguments('source',4,{},mpeg2Seek(2));
+ const trial=mpeg2FieldTrialArguments(normal,true);
+ const vf=normal.indexOf('-vf')+1;
+ assert.match(normal[vf],/fps=30000\/1001:start_time=0,setfield=tff/);
+ assert.match(trial[vf],/fps=60000\/1001:start_time=0,scale=.*tpad=stop_mode=clone:stop=1,tinterlace=mode=interleave_top:flags=vlpf$/);
+ assert.deepEqual(trial.filter((_,i)=>i!==vf),normal.filter((_,i)=>i!==vf));
+ const audit=new AutomaticCfrInputAudit(0,undefined,undefined,false,.125);
+ audit.push('n: 0 pts: 0 pts_time:0 s:16x16 i:P');
+ assert.throws(()=>audit.push('n: 1 pts: 1 pts_time:0.2 s:16x16 i:P'),/Discontinuous/);
+});
 const probe = (rate: string, displayCadence?: ReturnType<typeof classifyDisplayCadence>) => ({
   displayCadence, streams: [{codec_type: 'video', field_order: 'progressive', avg_frame_rate: rate, r_frame_rate: rate}],
 });

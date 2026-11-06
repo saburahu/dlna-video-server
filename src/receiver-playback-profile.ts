@@ -59,7 +59,7 @@ export class AutomaticCfrInputAudit {
  private denseIntervals=0;
  highCadenceObserved=false;
  constructor(readonly presentationStart=0,private readonly interval?:(previous:number,current:number)=>void,private readonly highCadence?:(at:number)=>void,
-  private readonly boundedVfr=false){}
+  private readonly boundedVfr=false,private readonly trialGapLimit?:number){}
  finish(){assert.ok(this.frames>0,'No audited input pictures');assert.ok(!this.pendingDecodeError,'Unresolved terminal video decode failure');}
  push(line:string){
   const audioDiagnostic=/\[aist#|\[dec:(?:mp3|aac|wma)/i.test(line);
@@ -79,6 +79,7 @@ export class AutomaticCfrInputAudit {
   if(this.pendingDecodeError){assert.ok(t<this.presentationStart,'Automatic CFR refuses a decode failure in the retained presentation range');this.preRollDecodeWarnings++;this.pendingDecodeError=false;}
   if(this.last!==undefined){assert.ok(t>this.last&&t-this.last<2,'Input PTS reversal/duplicate/gap: CFR must not hide missing pictures');this.maxIntervalSeconds=Math.max(this.maxIntervalSeconds,t-this.last);
    if(this.boundedVfr&&this.last>=this.presentationStart)assert.ok(t-this.last>=1/32-.00001&&t-this.last<=1/15+.00001,'Input outside the bounded VFR cadence envelope');
+   if(this.trialGapLimit!==undefined&&this.last>=this.presentationStart)assert.ok(t-this.last<=this.trialGapLimit,'Discontinuous source PTS outside field trial scope');
    this.denseIntervals=t-this.last<1/36?this.denseIntervals+1:0;
    if(this.denseIntervals===8&&!this.highCadenceObserved){this.highCadenceObserved=true;this.highCadence?.(t);}
    if(t-this.last>.1){this.intervalsOver100ms++;this.interval?.(this.last,t);}}

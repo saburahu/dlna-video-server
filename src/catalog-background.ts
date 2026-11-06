@@ -127,7 +127,9 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
      if(cadence?.failure&&!retry)cadence={...cadence,retryAfter:Date.now()+cadenceRetryMs};
     }else if(refineMpeg2&&previous&&needsMpeg2CadenceDetail(previous)){
      const fresh=await observeCadence?.(r.path,ctl.signal);
-     cadence={...previous,timing:fresh?.cadence==='unknown'&&!fresh.failure?fresh.timing??'unavailable':'unavailable'};
+     cadence=fresh?.cadence==='unknown'&&!fresh.failure
+      ?{...previous,timing:fresh.timing??'unavailable',...(fresh.intervals?{intervals:fresh.intervals}:{})}
+      :{...previous,timing:'unavailable'};
     }
     ctl.signal.throwIfAborted();
     const current=await stat(r.path);
