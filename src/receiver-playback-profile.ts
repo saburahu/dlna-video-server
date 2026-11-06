@@ -58,8 +58,9 @@ export class AutomaticCfrInputAudit {
  private pendingDecodeError=false;
  private denseIntervals=0;
  highCadenceObserved=false;
+ trialInputIntervals?:{near24:number;near30:number;near60:number;other:number};
  constructor(readonly presentationStart=0,private readonly interval?:(previous:number,current:number)=>void,private readonly highCadence?:(at:number)=>void,
-  private readonly boundedVfr=false,private readonly trialGapLimit?:number){}
+  private readonly boundedVfr=false,private readonly trialGapLimit?:number){if(trialGapLimit!==undefined)this.trialInputIntervals={near24:0,near30:0,near60:0,other:0};}
  finish(){assert.ok(this.frames>0,'No audited input pictures');assert.ok(!this.pendingDecodeError,'Unresolved terminal video decode failure');}
  push(line:string){
   const audioDiagnostic=/\[aist#|\[dec:(?:mp3|aac|wma)/i.test(line);
@@ -80,6 +81,13 @@ export class AutomaticCfrInputAudit {
   if(this.last!==undefined){assert.ok(t>this.last&&t-this.last<2,'Input PTS reversal/duplicate/gap: CFR must not hide missing pictures');this.maxIntervalSeconds=Math.max(this.maxIntervalSeconds,t-this.last);
    if(this.boundedVfr&&this.last>=this.presentationStart)assert.ok(t-this.last>=1/32-.00001&&t-this.last<=1/15+.00001,'Input outside the bounded VFR cadence envelope');
    if(this.trialGapLimit!==undefined&&this.last>=this.presentationStart)assert.ok(t-this.last<=this.trialGapLimit,'Discontinuous source PTS outside field trial scope');
+   if(this.trialInputIntervals&&this.last>=this.presentationStart){
+    const dt=t-this.last;
+    if(Math.abs(dt-1001/60000)<.001)this.trialInputIntervals.near60++;
+    else if(Math.abs(dt-1001/30000)<.001)this.trialInputIntervals.near30++;
+    else if(Math.abs(dt-1001/24000)<.001)this.trialInputIntervals.near24++;
+    else this.trialInputIntervals.other++;
+   }
    this.denseIntervals=t-this.last<1/36?this.denseIntervals+1:0;
    if(this.denseIntervals===8&&!this.highCadenceObserved){this.highCadenceObserved=true;this.highCadence?.(t);}
    if(t-this.last>.1){this.intervalsOver100ms++;this.interval?.(this.last,t);}}

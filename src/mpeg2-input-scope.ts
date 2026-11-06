@@ -77,6 +77,17 @@ export function mpeg2InputReady(probe:any) {
 
 export const mpeg2CadenceReady=(probe:any)=>resolvedDisplayCadence(probe)==='low'||mpeg2BoundedVfr(probe);
 
+/** This plan changes neither the advertised resource nor its MPEG-2 contract. */
+export function mpeg2FieldSelection(probe:any, enabled:boolean, input=mpeg2InputEligibility(probe)) {
+ const evidence=probe?.displayCadence as import('./display-cadence.js').DisplayCadenceEvidence|undefined;
+ if(!enabled)return {mode:'A',reason:'field-trial-disabled'} as const;
+ if(input.eligible&&cadenceCandidate(probe)&&resolvedDisplayCadence(probe)==='high'&&!evidence?.failure&&evidence?.field5994?.state==='sustained')
+  return {mode:'B',reason:'opening-progressive-5994-grid',evidence:evidence.field5994} as const;
+ const reason=!input.eligible?'existing-technical-gate':mpeg2CadenceReady(probe)?'existing-low-or-bounded-vfr':
+   evidence?.field5994?.state??'field-evidence-unavailable';
+ return {mode:'A',reason,evidence:evidence?.field5994} as const;
+}
+
 export function mpeg2BoundedVfr(probe:any) {
  const evidence=probe?.displayCadence;
  return cadenceCandidate(probe)&&evidence?.version===1&&evidence.cadence==='unknown'&&!evidence.failure&&evidence.timing==='bounded-vfr';
@@ -101,7 +112,7 @@ export function mpeg2InputDiagnostics(probe:any,advertised:boolean,input=mpeg2In
  return {
   input,advertised,preparation,
   decode:{protected:!!(probe&&sourceProtection(probe)),video:decoder(video,JIT_VIDEO_DECODERS),audio:audio.map((s:any)=>decoder(s,JIT_AUDIO_DECODERS))},
-  cadence:{classification:cadence,timing:observation?.timing,intervals:observation?.intervals,observation:observation?.failure??(observation?'complete':'unobserved'),requiresLow:!!input.requiresLowCadence,
+  cadence:{classification:cadence,timing:observation?.timing,intervals:observation?.intervals,field5994:observation?.field5994,observation:observation?.failure??(observation?'complete':'unobserved'),requiresLow:!!input.requiresLowCadence,
    average:headerFrameRate(video?.avg_frame_rate),nominal:headerFrameRate(video?.r_frame_rate)},
   audio:{tracks:audio.map((s:any)=>({index:s.index,codec:s.codec_name,rate:Number(s.sample_rate),resample:Number(s.sample_rate)!==MPEG2_OUTPUT_AUDIO_RATE,
    generalChecks:generalAudioChecks(s,start,duration)})),mappingRequiresConfirmation:audio.length>1},

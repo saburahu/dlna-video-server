@@ -1,4 +1,4 @@
-import {observeOpeningCadence, cadenceCandidate, needsCadenceRefresh, needsMpeg2CadenceDetail, type DisplayCadenceEvidence} from './display-cadence.js';
+import {observeOpeningCadence, cadenceCandidate, needsCadenceRefresh, needsMpeg2CadenceDetail, needsMpeg2FieldDetail, type DisplayCadenceEvidence} from './display-cadence.js';
 import {sourceProtection} from './source-protection.js';
 import {inspectWebp} from './webp-metadata.js';
 import {installedWebpDecoder} from './image-delivery.js';
@@ -104,7 +104,7 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
   if(activeProbe||demand.size)return;
   const r=db.nextProbe();if(r)await startProbe(db,r,false).catch(()=>{});
  }
- function startProbe(index:MediaIndex,r:CatalogRow,priority:boolean,refineMpeg2=false){
+ function startProbe(index:MediaIndex,r:CatalogRow,priority:boolean,refineMpeg2=false,refineFields=false){
   const revision=index.updateId;
   assert.ok(!closed&&!activeProbe&&index.probeStarted(r),'Cannot start catalog observation');
   updateProgress(index,r,revision,r.objectId);
@@ -125,6 +125,9 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
     if(retry||needsCadenceRefresh(result.probe)){
      cadence=await observeCadence?.(r.path,ctl.signal);
      if(cadence?.failure&&!retry)cadence={...cadence,retryAfter:Date.now()+cadenceRetryMs};
+    }else if(refineFields&&previous&&needsMpeg2FieldDetail(previous)){
+     const fresh=await observeCadence?.(r.path,ctl.signal);
+     cadence={...previous,field5994:fresh?.field5994??{state:fresh?.failure?'unavailable':'other'}};
     }else if(refineMpeg2&&previous&&needsMpeg2CadenceDetail(previous)){
      const fresh=await observeCadence?.(r.path,ctl.signal);
      cadence=fresh?.cadence==='unknown'&&!fresh.failure
@@ -159,14 +162,14 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
   activeProbe={row:r,controller:ctl,promise};
   return promise;
  }
- async function prioritize(index:MediaIndex,r:CatalogRow,request?:AbortSignal,refineMpeg2=false){
+ async function prioritize(index:MediaIndex,r:CatalogRow,request?:AbortSignal,refineMpeg2=false,refineFields=false){
   const key=r.analysisKey;
   const currentRow=index.get(r.objectId);
   assert.ok(currentRow?.availability==='available'&&currentRow.analysisKey===key,'Catalog source changed before observation');
   r=currentRow;
   const observation=(row:CatalogRow)=>(row.metadata as {displayCadence?:DisplayCadenceEvidence}|undefined)?.displayCadence;
   const needsObservation=(row:CatalogRow)=>needsCadenceRefresh(row.metadata)||observation(row)?.retryAfter!==undefined||
-   refineMpeg2&&needsMpeg2CadenceDetail(observation(row));
+   refineMpeg2&&needsMpeg2CadenceDetail(observation(row))||refineFields&&needsMpeg2FieldDetail(observation(row));
   function ready(evidence:DisplayCadenceEvidence|undefined){
    if(evidence?.retryAfter!==undefined)throw Error('Cadence observation retry pending');
    return evidence;
@@ -190,11 +193,11 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
     if(!needsObservation(fresh))return ready(observation(fresh));
     if((observation(fresh)?.retryAfter??0)>Date.now())throw Error('Cadence observation cooling down');
     const current=activeProbe;
-    if(!current)return ready(await waitForObservation(startProbe(index,fresh,true,refineMpeg2),signal));
+    if(!current)return ready(await waitForObservation(startProbe(index,fresh,true,refineMpeg2,refineFields),signal));
     if(current.row.analysisKey===key){
      try{
       const result=await waitForObservation(current.promise,signal);
-      if(refineMpeg2&&needsMpeg2CadenceDetail(result))continue;
+      if(refineMpeg2&&needsMpeg2CadenceDetail(result)||refineFields&&needsMpeg2FieldDetail(result))continue;
       return ready(result);
      }
      catch(error){signal.throwIfAborted();if(!current.controller.signal.aborted||closed)throw error;continue;}

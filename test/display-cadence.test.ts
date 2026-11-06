@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import {classifyDisplayCadence, needsCadenceRefresh} from '../src/display-cadence.js';
 import {COMMON_AVC_CFR, commonAvcCadence} from '../src/compatible-container-cfr.js';
 import {jitArguments} from '../src/jit-stream.js';
+import {mpeg2FieldSelection} from '../src/mpeg2-input-scope.js';
 import {AutomaticCfrInputAudit} from '../src/receiver-playback-profile.js';
 import {mpeg2FieldTrialArguments,mpeg2JitArguments,mpeg2Seek} from '../src/mpeg2-jit-target.js';
 
@@ -116,4 +117,40 @@ test('the unresolved AVC route keeps PTS and sets no fixed input or output frame
   assert.match(args[args.indexOf('-x264-params') + 1], /force-cfr=0/);
   assert.ok(!args.some(arg => /^-r(?::v)?$|fps=/.test(arg)));
   assert.match(args[args.indexOf('-vf') + 1], /gte\(round\(t\*90000\)-round\(prev_selected_t\*90000\),2989\)/);
+});
+
+test('field selection requires sustained progressive presentation intervals and remains opt-in',()=>{
+ const rate=60000/1001,base=frames(rate);
+ const decide=(f:typeof base, enabled=true)=>mpeg2FieldSelection(probe('120000/1001',classifyDisplayCadence(f)),enabled,{eligible:true,legacy:false,reason:'test'});
+ assert.equal(decide(base).mode,'B');
+ assert.equal(decide(base,false).mode,'A');
+ assert.equal(decide(base.map(f=>({...f,pts:Math.round(f.pts*1000)/1000}))).mode,'B');
+ const openingGap=[base[0],...frames(rate,95,3/rate)];
+ const startup=decide(openingGap);
+ assert.equal(startup.mode,'B');
+ assert.equal(startup.evidence?.startupMissingFields,2);
+ for(const rate of [24000/1001,30000/1001,50,60,120]){
+  assert.equal(decide(frames(rate)).mode,'A');
+ }
+ for(const [a,b] of [[rate,24000/1001],[rate,30000/1001],[24000/1001,rate]]){
+  assert.equal(decide([...frames(a,48),...frames(b,48,48/a)]).mode,'A');
+ }
+ const burst=[...frames(30000/1001,12),...frames(rate,84,12/(30000/1001))];
+ assert.equal(decide(burst).reason,'mixed');
+ assert.equal(decide(base.slice(0,60)).reason,'insufficient');
+ for(const [i,t] of [[1,0],[30,base[29].pts-.001],[60,base[59].pts+.2]]){
+  assert.equal(decide(base.map((f,j)=>j===i?{...f,pts:t}:f)).reason,'unsafe');
+ }
+ assert.equal(decide(base.map((f,i)=>i===40?{...f,progressive:false}:f)).reason,'unsafe');
+ assert.equal(mpeg2FieldSelection(probe('60000/1001',{version:1,cadence:'high',frames:96,spanSeconds:1.58}),true).mode,'A');
+});
+
+test('field runtime retains the output grid across valid low-rate transitions and rejects abnormal PTS',()=>{
+ const audit=new AutomaticCfrInputAudit(0,undefined,undefined,false,.125);
+ const f=[...frames(60000/1001,40),...frames(30000/1001,40,40*1001/60000),...frames(24000/1001,40,40*1001/60000+40*1001/30000)];
+ for(const [i,v] of f.entries())audit.push(`n: ${i} pts: ${i} pts_time:${v.pts} s:16x16 i:P`);
+ audit.finish();
+ assert.ok(audit.trialInputIntervals!.near60>=39);
+ assert.ok(audit.trialInputIntervals!.near30>=39);
+ assert.ok(audit.trialInputIntervals!.near24>=39);
 });

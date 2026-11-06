@@ -1,6 +1,12 @@
 import {execute, ffmpeg} from './prepare-executor.js';
 
 export type DisplayCadence = 'low' | 'high' | 'unknown';
+export interface Field5994Evidence {
+  state: 'sustained' | 'mixed' | 'other' | 'insufficient' | 'unsafe' | 'unavailable';
+  intervals?: number;
+  observedFps?: number;
+  startupMissingFields?: number;
+}
 export interface DisplayCadenceEvidence {
   version: 1;
   cadence: DisplayCadence;
@@ -10,6 +16,7 @@ export interface DisplayCadenceEvidence {
   retryAfter?: number;
   timing?: 'regular' | 'bounded-vfr' | 'dense' | 'duplicate' | 'reversed' | 'gap' |
     'interlaced' | 'missing-pts' | 'short' | 'outside-envelope' | 'unavailable';
+  field5994?: Field5994Evidence;
   intervals?: {approximate: Partial<Record<'24'|'30'|'50'|'60'|'120'|'other',number>>; dense:number; longestDenseRun:number};
 }
 
@@ -39,6 +46,32 @@ export function needsMpeg2CadenceDetail(evidence?: DisplayCadenceEvidence) {
   return evidence?.version===1&&evidence.cadence==='unknown'&&!evidence.failure&&!evidence.timing;
 }
 
+export function needsMpeg2FieldDetail(evidence?: DisplayCadenceEvidence) {
+  return evidence?.version===1&&evidence.cadence==='high'&&!evidence.failure&&!evidence.field5994;
+}
+
+const fieldPeriod=1001/60000;
+const fieldTolerance=.00085;
+
+function fieldEvidence(frames: readonly {pts:number}[]): Field5994Evidence {
+  if(frames.length<90)return {state:'insufficient'};
+  const opening=frames[1].pts-frames[0].pts;
+  const periods=Math.round(opening/fieldPeriod);
+  // One bounded opening gap, with its size explicitly preserved in evidence.
+  const skipOpening=periods>=2&&periods<=3&&Math.abs(opening-periods*fieldPeriod)<=fieldTolerance;
+  const first=skipOpening?1:0;
+  let intervals=0;
+  for(let i=first+1;i<frames.length;i++){
+    if(Math.abs(frames[i].pts-frames[i-1].pts-fieldPeriod)<=fieldTolerance)intervals++;
+  }
+  const count=frames.length-1-first;
+  const observedFps=count/(frames.at(-1)!.pts-frames[first].pts);
+  const state=intervals===count
+    ?Math.abs(observedFps-60000/1001)<=.04?'sustained':'other'
+    :intervals>0?'mixed':'other';
+  return {state,intervals,observedFps,...(skipOpening?{startupMissingFields:periods-1}:{})};
+}
+
 /** A nominal or average header value cannot establish a decoded cadence. */
 export function resolvedDisplayCadence(probe: any): DisplayCadence {
   const video = singleVideo(probe);
@@ -58,11 +91,11 @@ export function classifyDisplayCadence(frames: readonly {pts: number; progressiv
   const approximate: NonNullable<DisplayCadenceEvidence['intervals']>['approximate']={};
   let denseCount=0,longestDenseRun=0;
   for (const [index, frame] of frames.entries()) {
-  if (!Number.isFinite(frame.pts)) return {...result,timing:'missing-pts'};
-  if (!frame.progressive) return {...result,timing:'interlaced'};
+  if (!Number.isFinite(frame.pts)) return {...result,timing:'missing-pts',field5994:{state:'unsafe'}};
+  if (!frame.progressive) return {...result,timing:'interlaced',field5994:{state:'unsafe'}};
     if (!index) continue;
     const interval = frame.pts - frames[index - 1].pts;
-    if (interval <= 0 || interval > 0.125) return {...result,timing:interval===0?'duplicate':interval<0?'reversed':'gap'};
+    if (interval <= 0 || interval > 0.125) return {...result,timing:interval===0?'duplicate':interval<0?'reversed':'gap',field5994:{state:'unsafe'}};
     const rate=[24,30,50,60,120].find(fps=>Math.abs(interval*fps-1)<=.015);
     const band=rate===undefined?'other':String(rate) as keyof typeof approximate;
     approximate[band]=(approximate[band]??0)+1;
@@ -77,6 +110,7 @@ export function classifyDisplayCadence(frames: readonly {pts: number; progressiv
     if (interval < 1 / 32 || interval > 1 / 22) irregular++;
   }
   if(frames.length>1)result.intervals={approximate,dense:denseCount,longestDenseRun};
+  if(high)result.field5994=fieldEvidence(frames);
   if (high) return {...result, cadence: 'high',timing:'dense'};
   const rate = (frames.length - 1) / spanSeconds;
   if (spanSeconds >= 1 && rate >= 22.5 && rate <= 31 && irregular <= Math.max(2, Math.floor(frames.length * 0.05))) {
