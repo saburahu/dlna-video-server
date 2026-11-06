@@ -1,5 +1,4 @@
-import {headerFrameRate, singleVideo} from './display-cadence.js';
-import {LEGACY_VIDEO_DECODERS} from './source-codecs.js';
+import {resolvedDisplayCadence} from './display-cadence.js';
 /** Video cadence eligibility for the measured container/decoder combinations.
  * This does not admit a source, enroll audio, or assert clean decoded pixels.
  * The normal JIT/source/receiver gates and pre-fps runtime audit remain required. */
@@ -26,16 +25,5 @@ export const COMMON_AVC_CFR='common-avc-30000-1001-v1' as const;
 
 /** Select a fixed AVC grid from the source-versioned catalog snapshot. */
 export function commonAvcCadence(probe:any,avc:boolean):typeof COMMON_AVC_CFR|undefined {
- if(!avc)return;
- const video=singleVideo(probe);
- if(!video)return;
- if(video.field_order && !['unknown','progressive'].includes(video.field_order))return;
- const observation=probe.displayCadence;
- if(observation?.version===1)return observation.cadence==='low'?COMMON_AVC_CFR:undefined;
- // Old catalog entries retain their established low-rate route until re-probed.
- if(video.field_order!=='progressive'&&!(LEGACY_VIDEO_DECODERS as readonly string[]).includes(video.codec_name))return;
- const average=headerFrameRate(video.avg_frame_rate);
- const nominal=headerFrameRate(video.r_frame_rate);
- const rate=average??nominal;
- if(rate!==undefined&&rate>=23.9&&rate<=30.1&&(nominal===undefined||nominal<=30.1))return COMMON_AVC_CFR;
+ return avc&&resolvedDisplayCadence(probe)==='low'?COMMON_AVC_CFR:undefined;
 }

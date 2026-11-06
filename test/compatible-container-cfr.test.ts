@@ -1,4 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {promises as fs} from 'node:fs';
+import {classifyDisplayCadence} from '../src/display-cadence.js';
 import {compatibleContainerCfrInput,COMPATIBLE_CONTAINER_CFR,commonAvcCadence,COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
 import {automaticReceiverCfr,receiverPlaybackProfile,AutomaticCfrInputAudit} from '../src/receiver-playback-profile.js';
 import {receiverVideoCfrTrial} from '../src/receiver-wmv-cfr-trial.js';import {jitArguments} from '../src/jit-stream.js';import {snapshotHash,type CapabilitySnapshot} from '../src/playback-shadow.js';
@@ -58,7 +59,10 @@ test('common AVC output cadence uses scan/rate rather than container, audio or a
   p.streams[1].codec_name='mp3';p.streams[1].sample_rate='24000';
   for(const rate of ['24000/1001','24/1','49/2','25/1','152480000/5819647','30000/1001','30/1']){
    Object.assign(p.streams[0],{avg_frame_rate:rate,r_frame_rate:rate});
-   assert.equal(commonAvcCadence(p,true),COMMON_AVC_CFR);
+   const [n,d]=rate.split('/').map(Number);
+   const displayCadence=classifyDisplayCadence(Array.from({length:60},(_,i)=>({pts:i*d/n,progressive:true})));
+   assert.equal(commonAvcCadence(p,true),undefined);
+   assert.equal(commonAvcCadence({...p,displayCadence},true),COMMON_AVC_CFR);
    assert.equal(commonAvcCadence(p,false),undefined);
   }
  }

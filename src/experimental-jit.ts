@@ -4,6 +4,7 @@ import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
 import {mpeg2InputEligibility,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
 import {commonAvcCadence} from './compatible-container-cfr.js';
+import {resolvedDisplayCadence} from './display-cadence.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
 import type {ReceiverH264AviCfrTrial} from './receiver-h264-avi-cfr-trial.js';
 import {selectDualAudio,dualAudioBinding,type DualAudioPermission} from './jit-dual-audio.js';
@@ -302,7 +303,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         assert.equal(dualAudioBinding(receiverCfrBinding(wmaInputBinding(p._admission?.binding,scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,inspected.probe)),receiverCfr),dual.plan),advertised.clientBinding,'Receiver audio/CFR admission changed between Browse and GET');
         stage('WMA_INPUT_SELECTION',{scoped:!!scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,inspected.probe),automaticInputPolicy:p.automaticClients?.wmaInputs,technicalAdmission:automaticWmaProInput(inspected.probe,cap,p.targetProfile,p.automaticClients?.wmaInputs,p.wmaInputPermissions,entry.fingerprint,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').wmaProInput),clock:'unchanged existing conversion; input permission does not enable common PCM/index clock'});
         stage('DUAL_AUDIO_SELECTION',{plan:dual.plan,reason:dual.reason,deviceId:cap.deviceId,target:p.targetProfile,otherReceiversUnchanged:true});
-        stage('RECEIVER_CFR_TRIAL',{receiverCfr,observation:playbackProbe.displayCadence,scope:receiverCfr?'common AVC; source cadence class and streaming PTS':'retained timing'});
+        stage('RECEIVER_CFR_TRIAL',{receiverCfr,cadence:resolvedDisplayCadence(playbackProbe),observation:playbackProbe.displayCadence,scope:receiverCfr?'common AVC; source cadence class and streaming PTS':'retained timing'});
         stage('CURRENT_CAPABILITY', { deviceId: cap.deviceId, sinkHash: cap.sinkHash });
         if (res.destroyed) return;
         const timing=p.policy.profiles.find(v=>v.id===p.targetProfile)!.video.value.timing;

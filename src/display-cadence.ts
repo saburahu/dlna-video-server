@@ -25,9 +25,16 @@ export function needsCadenceRefresh(probe: any): boolean {
   const video = singleVideo(probe);
   if (!video || probe.displayCadence?.version === 1) return false;
   if (video.field_order && !['unknown', 'progressive'].includes(video.field_order)) return false;
-  const average = headerFrameRate(video.avg_frame_rate);
-  const nominal = headerFrameRate(video.r_frame_rate);
-  return average === undefined || average > 30.1 || (nominal !== undefined && nominal > 30.1);
+  return true;
+}
+
+/** A nominal or average header value cannot establish a decoded cadence. */
+export function resolvedDisplayCadence(probe: any): DisplayCadence {
+  const video = singleVideo(probe);
+  if (!video || (video.field_order && !['unknown', 'progressive'].includes(video.field_order))) return 'unknown';
+  const evidence = probe.displayCadence;
+  if (evidence?.version === 1 && (evidence.cadence === 'low' || evidence.cadence === 'high')) return evidence.cadence;
+  return 'unknown';
 }
 
 /** Inspect decoded presentation times. Pixel equality carries no timing evidence. */
