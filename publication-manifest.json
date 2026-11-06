@@ -6,6 +6,7 @@
     ".github/ISSUE_TEMPLATE/bug_report.md",
     ".github/ISSUE_TEMPLATE/config.yml",
     ".gitignore",
+    "AGENTS.md",
     "BROADCAST_METADATA.md",
     "CHANGELOG.md",
     "DBR_COLOR_MANAGED_TRIAL.md",
