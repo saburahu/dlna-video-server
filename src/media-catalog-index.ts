@@ -80,6 +80,13 @@ export class MediaIndex {
  photoCount(){return Number(this.db.prepare("SELECT count(*) n FROM media WHERE availability='available' AND container='webp'").get()!.n);}
  photoPage(start:number,count:number){if(!Number.isSafeInteger(start)||!Number.isSafeInteger(count)||start<0||count<0)throw Error('Invalid photo page');return {entries:this.db.prepare("SELECT * FROM media WHERE availability='available' AND container='webp' ORDER BY path_key,id LIMIT ? OFFSET ?").all(Math.min(count||200,200),start).map(row),total:this.photoCount(),updateId:this.updateId};}
  count(){return Number(this.db.prepare("SELECT count(*) AS n FROM media WHERE availability='available' AND container!='webp'").get()!.n);}
+ *cadenceRows(){
+  for(const value of this.db.prepare("SELECT * FROM media WHERE availability='available'").iterate()){
+   let current:CatalogRow;
+   try{current=row(value);}catch{current=row({...value,metadata:null,probe_status:'failed'});}
+   yield current;
+  }
+ }
  probeFailures(){return Number(this.db.prepare("SELECT count(*) n FROM media WHERE availability='available' AND probe_status='failed'").get()!.n);}
  probeQueue(now=Date.now()){
   return Number(this.db.prepare("SELECT count(*) n FROM media WHERE availability='available' AND (probe_status='pending' OR (probe_status='failed' AND probe_attempts<3 AND probe_retry_at<=?))").get(now)!.n);

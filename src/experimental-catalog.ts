@@ -35,6 +35,7 @@ export interface ExperimentalEntry {
   objectId: string; filename: string; fingerprint: Fingerprint; sourceState: 'cached' | 'unanalysed';
   decisions: CachedExperimentalDecision[]; adapter?: VerifiedArtifactAdapter; jit?:JitResource; sourceStale?:boolean;
   lightweightProbe?:any;
+  revisionedCadence?:boolean;
 }
 export interface ExperimentalCatalog { version: string; enabled: boolean; generatedAt: string; entries: ExperimentalEntry[]; indexedTotal?:number }
 export interface BrowsePage { didl: string; numberReturned: number; total: number; updateId?:number }
@@ -108,8 +109,8 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
   const direct=createDirectMedia(folders,trace);
   const integrationEnabled=librarySwitch(directory);
   const jit = createExperimentalJit(directory, (category, detail) => trace(category, detail),jitDependencies);
-  const renderLibrary=async(e:ExperimentalEntry,base:string,remote:string)=>direct.item(e,base,remote)??libraryItem(await jit.decorate(e,remote),base);
-  const background=createCatalogBackground(directory,folders,trace,{...scanDependencies,busy:()=>jit.status().some(s=>s.active)||scanDependencies.busy?.()===true,probe:jitDependencies.inspect,recordings});
+  const renderLibrary=async(e:ExperimentalEntry,base:string,remote:string)=>direct.item(e,base,remote)??libraryItem(await jit.decorate({...e,revisionedCadence:true},remote),base);
+  const background=createCatalogBackground(directory,folders,trace,{...scanDependencies,busy:()=>jit.busy()||jit.status().some(s=>s.active)||scanDependencies.busy?.()===true,probe:jitDependencies.inspect,recordings});
   const artifacts = createArtifactRuntime(directory, folders, (category, message, detail) => trace(`${category}: ${message}`, detail));
   let cached: ExperimentalCatalog | undefined, stamp = -1;
   let database:Promise<MediaIndex>|undefined;
@@ -194,8 +195,8 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
         const result=combineLibraryPage(ts,items,logical.total,updateId);return {...result,didl:result.didl.replace(/parentID="all"/g,'parentID="'+request.objectId+'"')};
       }catch(error){trace('LIBRARY_BROWSE_ERROR',{error:String(error)});return {didl:wrap([]),numberReturned:0,total:0};}
     },
-    async libraryMedia(req:IncomingMessage,res:ServerResponse,token:string){jit.receive(req);if(!await integrationEnabled()){res.writeHead(404);res.end();return;}return this.jitMedia(req,res,token,true);},
-    startBackground:()=>background.start(),stopBackground:async()=>{await background.stop();await jit.closeAutomatic();},backgroundStatus:()=>background.status(),rescan:()=>background.scanNow(),configureScanInterval:(seconds:number)=>background.configureInterval(seconds),
+    async libraryMedia(req:IncomingMessage,res:ServerResponse,token:string){jit.receive(req);if(!await integrationEnabled()){res.writeHead(404);res.end();return;}return this.jitMedia(req,res,token,true,true);},
+    startBackground:()=>background.start(),stopBackground:async()=>{await background.stop();await jit.closeAutomatic();},backgroundStatus:()=>background.status(),cadenceProgress:async()=>background.cadenceProgress(await index()),rescan:()=>background.scanNow(),configureScanInterval:(seconds:number)=>background.configureInterval(seconds),
     async updateId(){try{const db=await index();return ((db?.enabled?db.updateId:0)+await integrationEnabled.revision()+await jit.revision()+1)>>>0;}catch{return 0;}},
     async closeIndex(){if(database){const db=await database;db.close();database=undefined;}},
     observe(record: ShadowRecord) {
@@ -213,7 +214,7 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
     mpeg2TrialStatus:()=>jit.mpeg2TrialStatus(),
     configureMpeg2Trial:(input:unknown)=>jit.configureMpeg2Trial(input),
     jitStatus:()=>jit.status(),
-    async jitMedia(req:IncomingMessage,res:ServerResponse,token:string,generic=false) {jit.receive(req);try{const c=await load(),db=await index(),e=c?.enabled||db?.enabled?await lookup(`experimental/${generic?'catalog-item':'item'}/${token}`):undefined;if(!e){res.writeHead(404);res.end();return;}if(!await sourceContained(e.fingerprint.path,folders())){res.writeHead(403);res.end();return;}await jit.deliver(req,res,e);}catch{if(!res.headersSent&&!res.destroyed)res.writeHead(503);if(!res.destroyed)res.end();}},
+    async jitMedia(req:IncomingMessage,res:ServerResponse,token:string,generic=false,library=false) {jit.receive(req);try{const c=await load(),db=await index(),e=c?.enabled||db?.enabled?await lookup(`experimental/${generic?'catalog-item':'item'}/${token}`):undefined;if(!e){res.writeHead(404);res.end();return;}if(!await sourceContained(e.fingerprint.path,folders())){res.writeHead(403);res.end();return;}const row=library?db?.get(e.objectId.replace('/catalog-item/','/item/')):undefined;await jit.deliver(req,res,library?{...e,revisionedCadence:true}:e,row&&db?signal=>background.prioritize(db,row,signal):undefined);}catch{if(!res.headersSent&&!res.destroyed)res.writeHead(503);if(!res.destroyed)res.end();}},
     async imageMedia(req:IncomingMessage,res:ServerResponse,token:string){const db=await index(),r=db?.get(`experimental/item/${token}`);if(!r||r.container!=='webp'||r.availability!=='available'){res.writeHead(404);res.end();return;}if(!await sourceContained(r.path,folders())){res.writeHead(403);res.end();return;}return images.deliver(req,res,r,await jit.client(req));},
     async entry(objectId: string) { return lookup(objectId); },
     async decide(request: import('./playback-shadow.js').ShadowRequest) {

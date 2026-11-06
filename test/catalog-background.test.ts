@@ -71,3 +71,65 @@ test('catalog refresh publishes observed cadence once for old conflicting source
  db.queueCadenceRefresh();
  assert.equal(db.probeQueue(),0);
 });
+
+test('playback observes a pending source ahead of the worker and shares HEAD/GET waiters',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'cadence-demand-')),media=path.join(root,'media'),directory=path.join(root,'cache');
+ await fs.mkdir(media);const db=await openMediaIndex(directory);
+ const a=path.join(media,'a.mkv'),b=path.join(media,'b.mkv');
+ for(const file of [a,b])await fs.writeFile(file,'fixture');
+ await fs.writeFile(path.join(directory,'automatic.json'),JSON.stringify({enabled:true}));
+ await db.scan([media],directory);
+ for(const file of [a,b]){const r=db.find(file)!;db.setMetadata(r.objectId,r,probe,1800);}
+ const source=db.find(b)!;
+ let release!:()=>void;
+ const gate=new Promise<void>(r=>release=r),started:string[]=[];
+ let active=0,max=0;
+ const worker=createCatalogBackground(directory,()=>[media],()=>{},{
+  probe:async()=>({probe,cacheHit:true}),
+  observeCadence:async(file,signal)=>{
+   started.push(file);max=Math.max(max,++active);
+   try{
+    if(file===a)await new Promise<void>((_,reject)=>signal!.addEventListener('abort',()=>reject(signal!.reason),{once:true}));
+    else await gate;
+    return {version:1,cadence:'low',frames:96,spanSeconds:3.9};
+   }finally{active--;}
+  },
+ });
+ t.after(async()=>{release();await worker.stop();db.close();await fs.rm(root,{recursive:true,force:true});});
+ const bg=worker.runOnce();
+ const wait=async(pred:()=>boolean)=>{for(let i=0;i<100&&!pred();i++)await new Promise(r=>setTimeout(r,10));assert.ok(pred());};
+ await wait(()=>started.length===1);
+ const first=worker.prioritize(db,source),second=worker.prioritize(db,source);
+ await wait(()=>started.length===2);
+ assert.deepEqual(started,[a,b]);assert.equal(max,1);
+ const processing=worker.cadenceProgress(db);assert.equal(processing.processing,1);assert.equal(processing.pending,1);assert.equal(processing.priorityActive,true);
+ release();
+ const [x,y]=await Promise.all([first,second]);await bg;
+ assert.deepEqual(x,y);assert.equal(x?.cadence,'low');assert.equal((await worker.prioritize(db,source))?.cadence,'low');
+ assert.equal(started.length,2);assert.equal(worker.cadenceProgress(db).completed,1);
+ await fs.appendFile(b,'change');await worker.scanNow();
+ await assert.rejects(worker.prioritize(db,source),/Catalog source changed/);
+ assert.equal(worker.cadenceProgress(db).completed,0);
+});
+
+
+test('observed failure cools down, retries once and persists a terminal fallback',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'cadence-retry-')),media=path.join(root,'media'),directory=path.join(root,'cache');
+ await fs.mkdir(media);const db=await openMediaIndex(directory);
+ const file=path.join(media,'source.mkv');await fs.writeFile(file,'fixture');await db.scan([media],directory);
+ const r=db.find(file)!;db.setMetadata(r.objectId,r,probe,1800);
+ let calls=0;
+ const worker=createCatalogBackground(directory,()=>[media],()=>{},{
+  observeCadence:async()=>{calls++;return {version:1,cadence:'unknown',frames:0,spanSeconds:0,failure:'timeout'};},
+ });
+ t.after(async()=>{await worker.stop();db.close();await fs.rm(root,{recursive:true,force:true});});
+ await assert.rejects(worker.prioritize(db,db.find(file)!),/retry pending/);
+ assert.equal(worker.cadenceProgress(db).timeout,1);
+ await assert.rejects(worker.prioritize(db,db.find(file)!),/cooling down/);
+ assert.equal(calls,1);
+ const failed=db.find(file)!,m=failed.metadata as {displayCadence:{retryAfter:number}};
+ db.setMetadata(failed.objectId,failed,{...m,displayCadence:{...m.displayCadence,retryAfter:Date.now()-1}},1800);
+ assert.equal((await worker.prioritize(db,db.find(file)!))?.failure,'timeout');
+ assert.equal((await worker.prioritize(db,db.find(file)!))?.retryAfter,undefined);
+ assert.equal(calls,2);assert.equal(worker.cadenceProgress(db).timeout,1);assert.equal(worker.cadenceProgress(db).completed,0);
+});

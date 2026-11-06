@@ -3,8 +3,8 @@ import {mpeg2ColorInput} from './mpeg2-color-normalization.js';
 import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
 import {mpeg2InputEligibility,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
-import {commonAvcCadence} from './compatible-container-cfr.js';
-import {resolvedDisplayCadence} from './display-cadence.js';
+import {commonAvcCadence,COMMON_AVC_CFR} from './compatible-container-cfr.js';
+import {cadenceCandidate,resolvedDisplayCadence,type DisplayCadenceEvidence} from './display-cadence.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
 import type {ReceiverH264AviCfrTrial} from './receiver-h264-avi-cfr-trial.js';
 import {selectDualAudio,dualAudioBinding,type DualAudioPermission} from './jit-dual-audio.js';
@@ -171,6 +171,16 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
   }
   const mpeg2Peers=()=>automatic.peers().flatMap(peer=>peer.endpoints.map(endpoint=>{const selected=clientPolicy(policyValue,peer.remoteIp),cap=selected?.capabilities.find(c=>normalizedIp(c.remoteIp)===normalizedIp(peer.remoteIp));const eligible=peer.fresh&&!!selected?._admission?.binding&&selected?.targetProfile==='mpeg2-jp-pcr-split-v1'&&cap?.deviceId===endpoint.capability.deviceId&&cap.controlUrl===endpoint.capability.controlUrl;return {endpoint,eligible,automaticCandidateEligible:selected?._admission?.route==='automatic',reason:eligible?'current-bound-mpeg2-client':'Current request/endpoint/target not confirmed; open receiver Browse first'};}));
   const mpeg2Settings=createMpeg2TrialSettings(path.join(directory,'jit.json'),mpeg2Peers,deps.capability,()=>preparing.size>0||[...sessions.values()].some(s=>s.runtime?.status().active||s.runtime?.status().executors));
+  function resourceBinding(p:ExperimentalJitPolicy,cap:CapabilitySnapshot,entry:ExperimentalEntry,mpeg2:boolean,correction:ReturnType<typeof commonAvcCadence>,dual:ReturnType<typeof selectDualAudio>['plan']){
+    const binding=wmaInputBinding(p._admission?.binding,scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,entry.lightweightProbe));
+    if(!mpeg2&&entry.revisionedCadence&&cadenceCandidate(entry.lightweightProbe)){
+      // Both grids share the same advertised transport and NPT. Bind the source
+      // revision and both allowed audio mappings, independent of probe progress.
+      const audio=(c?:string)=>selectDualAudio(p.dualAudioPermissions,cap,entry.lightweightProbe,p.targetProfile,false,!!p._admission?.binding,entry.fingerprint,c).plan;
+      return snapshotHash(JSON.stringify({version:'catalog-avc-cadence-v1',binding,receiver:[cap.deviceId,cap.sinkHash],target:p.targetProfile,source:entry.fingerprint,audio:[audio(),audio(COMMON_AVC_CFR)]}));
+    }
+    return dualAudioBinding(receiverCfrBinding(binding,correction),dual);
+  }
   function resource(entry: ExperimentalEntry, remote: string, p: ExperimentalJitPolicy): JitResource | undefined {
     const resolved=clientPolicy(p,remote);if(!resolved)return; p=resolved;
     const item = entry.objectId.startsWith('experimental/catalog-item/')?undefined:p.items.find(i => i.objectId === entry.objectId);
@@ -194,7 +204,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     const resourceDual=selectDualAudio(p.dualAudioPermissions,cap,entry.lightweightProbe,p.targetProfile,isMpeg2JitTarget(profile),!!p._admission?.binding,entry.fingerprint,correction,mpeg2Trial.dualAudio);
     if(isMpeg2JitTarget(profile)&&mpeg2ColorInput(entry.lightweightProbe)&&!resourceDual.plan){trace('MPEG2_INPUT_REJECTED',{sourceId:entry.objectId,reason:'normalized-source-requires-both-audio-tracks',audioReason:resourceDual.reason});return;}
     if(isMpeg2JitTarget(profile))trace('MPEG2_RESOURCE_AUDIO_SELECTION',{sourceId:entry.objectId,reason:resourceDual.reason,plan:resourceDual.plan,trial:mpeg2Trial});
-    return { protocolInfo: isMpeg2JitTarget(profile)?MPEG2_JIT_PROTOCOL:JIT_PROTOCOL, durationSeconds: item?.durationSeconds??admitted!.duration, targetProfile: p.targetProfile,...(p._admission?.binding?{clientBinding:dualAudioBinding(receiverCfrBinding(wmaInputBinding(p._admission.binding,scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,entry.lightweightProbe)),correction),resourceDual.plan)}:{}) };
+    return { protocolInfo: isMpeg2JitTarget(profile)?MPEG2_JIT_PROTOCOL:JIT_PROTOCOL, durationSeconds: item?.durationSeconds??admitted!.duration, targetProfile: p.targetProfile,clientBinding:resourceBinding(p,cap,entry,isMpeg2JitTarget(profile),correction,resourceDual.plan) };
   }
   return {
     receive,
@@ -244,7 +254,8 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
       return p && (generic||entries.some(e => resource(e, remote, p))) ? [target&&isMpeg2JitTarget(target)?MPEG2_JIT_PROTOCOL:JIT_PROTOCOL] : [];
     },
     status() { return [...sessions.entries()].map(([client, s]) => ({ client, ...s.runtime.status() })); },
-    async deliver(req: IncomingMessage, res: ServerResponse, entry: ExperimentalEntry) {
+    busy:()=>requests.status().occupied>0,
+    async deliver(req: IncomingMessage, res: ServerResponse, entry: ExperimentalEntry, observe?: (signal?:AbortSignal)=>Promise<DisplayCadenceEvidence|undefined>) {
       const {began,generation,requestId}=receive(req), remote = await this.client(req), sessionId = `${remote}/${entry.objectId}`;
       let lease:JitRequestLease|undefined;
       const head=req.method==='HEAD'?heads.acquire(res):undefined;if(req.method==='HEAD'&&!head)return;
@@ -260,11 +271,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         const auto=automatic.resolve(cached!,remote),advertised=resource(entry,remote,p)!;
         stage('CLIENT_FAMILY_SELECTION',{...auto,route:p._admission?.route,reason:p._admission?.reason,override:p._admission?.route==='explicit-override'||p._admission?.route==='individual-first',actualTarget:p.targetProfile,agreement:resolution?.profile&&auto.profile?resolution.profile.id===auto.profile.id:undefined,receiverVerification:'family candidate is not individual success'});
         const bindingParameter=new URL(req.url??'/', 'http://localhost').searchParams.get('clientBinding');
-        const boundCap=p.capabilities.find(c=>normalizedIp(c.remoteIp)===remote);
-        const boundProfile=p.policy.profiles.find(v=>v.id===p.targetProfile)!;
-        const boundCorrection=commonAvcCadence(entry.lightweightProbe,!isMpeg2JitTarget(boundProfile));
-        const expectedBinding=dualAudioBinding(receiverCfrBinding(wmaInputBinding(p._admission?.binding,scopedWmaInputPermission(p.wmaInputPermissions,boundCap,p.targetProfile,entry.fingerprint,entry.lightweightProbe)),boundCorrection),selectDualAudio(p.dualAudioPermissions,boundCap,entry.lightweightProbe,p.targetProfile,isMpeg2JitTarget(boundProfile),!!p._admission?.binding,entry.fingerprint,boundCorrection,mpeg2TrialState(p.mpeg2ReceiverTrials,boundCap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').dualAudio).plan);
-        if(advertised.clientBinding||bindingParameter)assert.ok(p._admission?.binding&&bindingParameter===expectedBinding&&advertised.clientBinding===expectedBinding,'Missing, stale or different-client Browse binding');
+        assert.equal(bindingParameter??undefined,advertised.clientBinding,'Missing, stale or different-client Browse binding');
         const current = await fs.stat(entry.fingerprint.path);
         assert.ok(current.isFile() && matchingFingerprint(entry.fingerprint, { path: entry.fingerprint.path, size: current.size, mtimeMs: current.mtimeMs }), 'Source fingerprint changed');
         if (req.headers.range) { res.writeHead(400); res.end('Byte Range unsupported; use TimeSeekRange'); return; }
@@ -277,6 +284,10 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           await lease.ready();
         }
         const check=()=>{lease?.check();head?.check();};
+        const target=p.policy.profiles.find(v=>v.id===p.targetProfile)!;
+        const displayCadence=observe&&!isMpeg2JitTarget(target)
+          ?await observe(preparationSignal()):entry.lightweightProbe?.displayCadence;
+        check();
         const inspected = await deps.inspect(directory, entry.fingerprint,preparationSignal());check();
         stage('SOURCE_METADATA', { cacheHit: inspected.cacheHit }); stage('CACHE_LOOKUP', { metadata: inspected.cacheHit, cadence: 'incremental at start; fingerprint/policy checkpoint cache on seek' });
         assert.ok(Math.abs(Number(inspected.probe.format.duration) - resource(entry,remote,p)!.durationSeconds) < .001, 'Duration differs from catalog metadata');
@@ -296,11 +307,10 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           assert.ok(actual&&JSON.stringify(actual.execution.transport)===JSON.stringify(p.policy.profiles.find(v=>v.id===p.targetProfile)!.transport.value), 'Advertised target cannot execute');
           stage('CATALOG_DECISION_CONFIRMED',{strategy:actual.execution.strategy,transforms:actual.execution.transforms,targetProfile:p.targetProfile,verification:actual.verification});
         }
-        // The opening observation belongs to the same catalog revision that selected the Browse binding.
-        const playbackProbe={...inspected.probe,displayCadence:entry.lightweightProbe?.displayCadence};
+        const playbackProbe={...inspected.probe,displayCadence};
         const receiverCfr=commonAvcCadence(playbackProbe,!isMpeg2JitTarget(selected.profile));
         const dual=selectDualAudio(p.dualAudioPermissions,cap,inspected.probe,p.targetProfile,isMpeg2JitTarget(selected.profile),!!p._admission?.binding,entry.fingerprint,receiverCfr,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').dualAudio);
-        assert.equal(dualAudioBinding(receiverCfrBinding(wmaInputBinding(p._admission?.binding,scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,inspected.probe)),receiverCfr),dual.plan),advertised.clientBinding,'Receiver audio/CFR admission changed between Browse and GET');
+        assert.equal(resourceBinding(p,cap,{...entry,lightweightProbe:playbackProbe},isMpeg2JitTarget(selected.profile),receiverCfr,dual.plan),advertised.clientBinding,'Receiver audio/CFR admission changed between Browse and GET');
         stage('WMA_INPUT_SELECTION',{scoped:!!scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,inspected.probe),automaticInputPolicy:p.automaticClients?.wmaInputs,technicalAdmission:automaticWmaProInput(inspected.probe,cap,p.targetProfile,p.automaticClients?.wmaInputs,p.wmaInputPermissions,entry.fingerprint,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').wmaProInput),clock:'unchanged existing conversion; input permission does not enable common PCM/index clock'});
         stage('DUAL_AUDIO_SELECTION',{plan:dual.plan,reason:dual.reason,deviceId:cap.deviceId,target:p.targetProfile,otherReceiversUnchanged:true});
         stage('RECEIVER_CFR_TRIAL',{receiverCfr,cadence:resolvedDisplayCadence(playbackProbe),observation:playbackProbe.displayCadence,scope:receiverCfr?'common AVC; source cadence class and streaming PTS':'retained timing'});

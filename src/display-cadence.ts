@@ -6,6 +6,8 @@ export interface DisplayCadenceEvidence {
   cadence: DisplayCadence;
   frames: number;
   spanSeconds: number;
+  failure?: 'error' | 'timeout';
+  retryAfter?: number;
 }
 
 export function headerFrameRate(value: unknown): number | undefined {
@@ -21,11 +23,13 @@ export function singleVideo(probe: any) {
   return video.length === 1 && !video[0].disposition?.attached_pic ? video[0] : undefined;
 }
 
-export function needsCadenceRefresh(probe: any): boolean {
+export function cadenceCandidate(probe: any): boolean {
   const video = singleVideo(probe);
-  if (!video || probe.displayCadence?.version === 1) return false;
-  if (video.field_order && !['unknown', 'progressive'].includes(video.field_order)) return false;
-  return true;
+  return !!video && (!video.field_order || ['unknown', 'progressive'].includes(video.field_order));
+}
+
+export function needsCadenceRefresh(probe: any): boolean {
+  return cadenceCandidate(probe) && probe.displayCadence?.version !== 1;
 }
 
 /** A nominal or average header value cannot establish a decoded cadence. */
@@ -83,8 +87,11 @@ export async function observeOpeningCadence(file: string, signal?: AbortSignal):
         })));
       }
     }
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted();
+    const timeout = (error as {killed?: boolean; signal?: string}).killed === true &&
+      (error as {signal?: string}).signal === 'SIGTERM';
+    return {...classifyDisplayCadence([]), failure: timeout ? 'timeout' : 'error'};
   }
   return classifyDisplayCadence([]);
 }
