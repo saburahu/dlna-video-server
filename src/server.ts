@@ -481,15 +481,8 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
         }
         return sendJson(res,405,{error:'GET/POST only'});
       }
-      if(url.pathname==='/api/clients/compatibility'){
-        if(req.method==='GET')return sendJson(res,200,await experimentalCatalog.compatibilityStatus());
-        if(req.method==='POST'){
-          if(req.headers.origin&&req.headers.origin!==`http://${req.headers.host}`)return sendJson(res,403,{error:'同じ管理画面から設定してください'});
-          try{return sendJson(res,200,await experimentalCatalog.configureCompatibility(JSON.parse(await body(req))));}catch(e){return sendJson(res,409,{error:String(e)});}
-        }
-        return sendJson(res,405,{error:'GET/POST only'});
-      }
       if (url.pathname === "/api/experimental/jit/status") return sendJson(res,200,experimentalCatalog.jitStatus());
+      if (url.pathname === '/api/clients' && req.method === 'GET') return sendJson(res,200,experimentalCatalog.clientDiagnostics());
       if (url.pathname === "/api/experimental/jit/clients") return sendJson(res,200,experimentalCatalog.automaticStatus());
       if (url.pathname === '/api/experimental/catalog/status') return sendJson(res,200,experimentalCatalog.backgroundStatus());
       if(url.pathname==='/api/media-scan'){

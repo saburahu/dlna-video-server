@@ -22,6 +22,9 @@ test('Removed trial UI/API remains unavailable with stale overlay files and brow
  const page=await get('/');assert.equal(page.status,200);assert.equal(page.headers.get('cache-control'),'no-store');const html=await page.text();assert.doesNotMatch(html,/dbrColor|dbr-color-trial|DBR互換性試験/);for(const tab of ['dashboard','programs','settings','clients','pcr','diagnostics'])assert.ok(html.includes('data-tab="'+tab+'"'));assert.equal((await get('/app.js')).status,200);
  for(const route of ['/api/dbr-color-trial','/api/dbr-color-trial?q=old','/dbr-color-trial.js','/DBR-COLOR-TRIAL.JS','/dbr-color-trial/media/'+'a'.repeat(48)])for(const method of ['GET','HEAD','POST'])assert.equal((await fetch(base+route,{method})).status,404,method+' '+route);
  assert.equal((await post({action:'publish',revision:0,riskAcknowledged:true},{'x-pt3-management':'1'})).status,404);const reload=await fetch(base+'/',{headers:{'Cache-Control':'no-cache','If-Modified-Since':new Date().toUTCString()},cache:'reload'});assert.equal(reload.status,200);assert.doesNotMatch(await reload.text(),/dbrColor|dbr-color-trial/);
+ assert.equal((await get('/api/clients')).status,200);
+ for(const method of ['GET','POST'])assert.equal((await fetch(base+'/api/clients/compatibility',{method,headers:{'x-pt3-management':'1','content-type':'application/json'}})).status,404);
+ assert.doesNotMatch(html,/補正を有効化|clientCorrection/);
  assert.equal((await get('/mpeg-ts-trial/media/00000000-0000-4000-8000-000000000000')).status,404);
  for(const id of ['0','dbr-color-trial','dbr-color-trial/'+'a'.repeat(48)]){const soap=await fetch(base+'/upnp/control/content-directory',{method:'POST',headers:{SOAPAction:'"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"'},body:'<ObjectID>'+id+'</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><StartingIndex>0</StartingIndex><RequestedCount>200</RequestedCount>'});assert.equal(soap.status,200);assert.ok(!(await soap.text()).includes('dbr-color-trial'));}
 

@@ -38,10 +38,10 @@ $('#pcrPause').onclick=async()=>{try{await api('/api/pcr-cache',{method:'POST',b
 $('#pcrForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget;await api('/api/pcr-cache',{method:'POST',body:JSON.stringify({enabled:f.enabled.checked,readBytesPerSecond:Math.round(Number(f.rate.value)*1048576),minFreeBytes:Math.round(Number(f.free.value)*1073741824),maxDiskBytes:f.capacity.value===''?null:Math.round(Number(f.capacity.value)*1073741824)})});await refreshPcr(true);toast('PCR設定を保存しました');}catch(e){toast(e.message)}};
 refreshPcr(true).catch(()=>{});setInterval(()=>{if($('#pcr').classList.contains('active'))refreshPcr().catch(e=>toast(e.message));},5000);
 
+
 async function refreshClients(){
- const state=await api('/api/clients/compatibility');$('#clientScope').textContent=state.scope;
- $('#clientRows').innerHTML=state.clients.map(c=>`<div class="logline"><strong>${esc(c.description?.friendlyName||c.description?.modelName||c.deviceId)}</strong><div>${esc([c.description?.manufacturer,c.description?.modelName,c.remoteIp,c.family].filter(Boolean).join(' / '))}</div><details><summary>個体識別</summary>${esc(c.deviceId)}</details><p>補正設定: ${c.enabled?'有効（対象入力のみ）':'無効'} ／ ${esc(c.reason)}</p><button class="clientCorrection" data-id="${esc(c.id)}" data-revision="${esc(c.revision)}" data-enabled="${!c.enabled}" ${!c.enabled&&!c.eligible?'disabled':''}>${c.enabled?'補正を無効化':'補正を有効化'}</button></div>`).join('')||'<p>認識済みクライアントはありません。</p>';
- $$('.clientCorrection').forEach(b=>b.onclick=async()=>{try{b.disabled=true;await api('/api/clients/compatibility',{method:'POST',body:JSON.stringify({id:b.dataset.id,revision:b.dataset.revision,enabled:b.dataset.enabled==='true'})});await refreshClients();toast('個体の互換性設定を保存しました。端末で一覧を再取得してください');}catch(e){toast(e.message);await refreshClients().catch(()=>{});}});
+ const {clients}=await api('/api/clients');
+ $('#clientRows').innerHTML=clients.map(c=>`<div class="logline"><strong>${esc(c.description?.friendlyName||c.description?.modelName||c.deviceId)}</strong><div>${esc([c.description?.manufacturer,c.description?.modelName,c.remoteIp,c.family].filter(Boolean).join(' / '))}</div><details><summary>個体識別</summary>${esc(c.deviceId)}</details><p>${c.fresh?'確認済み':'再確認待ち'}</p></div>`).join('')||'<p>認識済みクライアントはありません。</p>';
 }
 $('#clientRefresh').onclick=()=>refreshClients().catch(e=>toast(e.message));
 $('nav [data-tab="clients"]').addEventListener('click',()=>refreshClients().catch(e=>toast(e.message)));
