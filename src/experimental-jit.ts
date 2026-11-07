@@ -2,7 +2,7 @@ import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
 import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
-import {mpeg2CadenceReady,mpeg2FieldSelection,mpeg2InputDiagnostics,mpeg2InputEligibility,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
+import {MPEG2_TEMPORAL_FIELDS_POLICY,mpeg2CadenceReady,mpeg2FieldSelection,mpeg2InputDiagnostics,mpeg2InputEligibility,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
 import {commonAvcCadence,COMMON_AVC_CFR} from './compatible-container-cfr.js';
 import {cadenceCandidate,resolvedDisplayCadence,type DisplayCadenceEvidence} from './display-cadence.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
@@ -53,6 +53,8 @@ export interface ExperimentalJitPolicy {
   /** Explicit PC/receiver trial; default off until expanded MPEG-2 inputs are verified. */
   mpeg2InputTrial?:boolean; // Retired: ignored. Never grants a family-wide trial.
   mpeg2ReceiverTrials?:ReceiverMpeg2Trial[];
+  /** Explicit MPEG-2 temporal field policy; absent or disabled keeps the established grid. */
+  mpeg2TemporalFields?:'disabled'|typeof MPEG2_TEMPORAL_FIELDS_POLICY;
   automaticClients?:{version:typeof AUTOMATIC_CLIENT_VERSION;enabled:boolean;priority?:'automatic-first'|'individual-first';automaticOnlyDeviceIds?:string[];legacyInputs?:boolean;wmaInputs?:import('./wma-input-scope.js').WmaInputPolicy};
   clientAdmissions?:ClientAdmissions;
   /** Bounded capacity; preparation, playback and replacement cleanup share a slot. */
@@ -295,7 +297,9 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         const check=()=>{lease?.check();head?.check();};
         const target=p.policy.profiles.find(v=>v.id===p.targetProfile)!;
         const mpeg2Target=isMpeg2JitTarget(target);
-        const autoFields=mpeg2Target&&overrides.mpeg2AutoFieldTrial===true&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress??'');
+        const productFields=mpeg2Target&&entry.revisionedCadence===true&&p.mpeg2TemporalFields===MPEG2_TEMPORAL_FIELDS_POLICY;
+        const loopbackTrial=mpeg2Target&&overrides.mpeg2AutoFieldTrial===true&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress??'');
+        const autoFields=productFields||loopbackTrial;
         let fieldTrial=false;
         const advertisedRequiresLow=mpeg2Target&&mpeg2InputEligibility(entry.lightweightProbe).requiresLowCadence===true;
         let displayCadence=entry.lightweightProbe?.displayCadence;
@@ -319,7 +323,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
             eligibility:mpeg2InputDiagnostics(playbackProbe,true,requiresLow?{...input,requiresLowCadence:true}:input)});
           const fields=mpeg2FieldSelection(playbackProbe,autoFields,input);
           fieldTrial=fields.mode==='B';
-          if(autoFields)stage('MPEG2_FIELD_SELECTION',{...fields,requiresLow,scope:'opening observation only; fixed output contract, source clock audited through Seek and EOF'});
+          if(autoFields)stage('MPEG2_FIELD_SELECTION',{...fields,requiresLow,policy:productFields?MPEG2_TEMPORAL_FIELDS_POLICY:'loopback-trial',scope:'opening observation only; fixed output contract, source clock audited through Seek and EOF'});
           if(requiresLow&&(!input.eligible||!fieldTrial&&!mpeg2CadenceReady(playbackProbe))){
             res.writeHead(displayCadence?.failure?503:422,{'Content-Length':0,'Cache-Control':'no-store'});
             res.end();
@@ -377,7 +381,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         preparing.add(remote);
         let runtime: Runtime;
         try {
-          const key = snapshotHash(JSON.stringify({ fingerprint: entry.fingerprint, policy: p.policy, target: p.targetProfile, deviceId:cap.deviceId,controlUrl:cap.controlUrl, receiverCfr, ...(fieldTrial?{mpeg2FieldTrial:true}:{}), dualAudio:dual.plan, clientTrial:matchingJitTrial(p.clientTrials,cap,p.policy.profiles.find(v=>v.id===p.targetProfile)!), sinkHash: cap.sinkHash,...(timingMode!=='original'?{timingChoice:{key:chosen.key,clock:chosen.clock}}:{}) }));
+          const key = snapshotHash(JSON.stringify({ fingerprint: entry.fingerprint, policy: p.policy, target: p.targetProfile, deviceId:cap.deviceId,controlUrl:cap.controlUrl, receiverCfr, ...(fieldTrial?{mpeg2FieldMode:productFields?MPEG2_TEMPORAL_FIELDS_POLICY:'loopback-trial'}:{}), dualAudio:dual.plan, clientTrial:matchingJitTrial(p.clientTrials,cap,p.policy.profiles.find(v=>v.id===p.targetProfile)!), sinkHash: cap.sinkHash,...(timingMode!=='original'?{timingChoice:{key:chosen.key,clock:chosen.clock}}:{}) }));
           for (const [id, old] of sessions) {
             if (id.startsWith(remote + '/') && (id !== sessionId || old.key !== key)) { await old.runtime.stop(); sessions.delete(id); }
             else if (!requests.has(id.slice(0,id.indexOf('/'))) && !old.runtime.status().active && id !== sessionId) sessions.delete(id);
@@ -386,7 +390,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           if (existing) runtime = existing.runtime;
           else {
             runtime = await deps.createRuntime({ source: entry.fingerprint.path, reference: '', address: '127.0.0.1', port: 19090, seconds: 150, durationMode:'source', startupSeconds: 2.2, timeSeek: true, logDirectory: path.join(directory, 'jit-logs',snapshotHash(sessionId)), audioCacheDirectory:path.join(directory,'jit-logs','audio-end-cache'),...(dual.plan?{dualAudio:dual.plan}:{}),...(receiverCfr?{receiverCfr}:{}),...(chosen.clock?{experimentalClock:chosen.clock,encoderNominalRate:chosen.encoderNominalRate}:{}) }, {
-              ...(fieldTrial?{mpeg2FieldTrial:true as const}:{}),
+              ...(fieldTrial?(productFields?{mpeg2TemporalFields:MPEG2_TEMPORAL_FIELDS_POLICY}:{mpeg2FieldTrial:true as const}):{}),
               ...(dual.permission&&dual.plan?{dualAudioPermission:dual.permission}:{}),
               clientTrial:matchingJitTrial(p.clientTrials,cap,p.policy.profiles.find(v=>v.id===p.targetProfile)!),
               ...(advertised.clientBinding?{device,acquireCapability:async(d:RegisteredDmp,signal:AbortSignal)=>{

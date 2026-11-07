@@ -154,3 +154,17 @@ test('field runtime retains the output grid across valid low-rate transitions an
  assert.ok(audit.trialInputIntervals!.near30>=39);
  assert.ok(audit.trialInputIntervals!.near24>=39);
 });
+
+test('temporal field evidence cannot override the ordinary MPEG-2 technical gate',()=>{
+ const displayCadence=classifyDisplayCadence(frames(60000/1001));
+ const video={index:0,codec_type:'video',codec_name:'h264',profile:'High',level:40,pix_fmt:'yuv420p',
+  width:1280,height:720,field_order:'progressive',time_base:'1/90000',start_time:'0',avg_frame_rate:'60000/1001'};
+ const audio={index:1,codec_type:'audio',codec_name:'aac',channels:2,sample_rate:'48000',time_base:'1/48000',start_time:'0',duration:'10'};
+ const original={displayCadence,format:{duration:'10',start_time:'0',format_name:'mp4'},streams:[video,audio]};
+ assert.equal(mpeg2FieldSelection(original,true).mode,'B');
+ assert.equal(mpeg2FieldSelection(original,false).mode,'A');
+ for(const rejected of [{...video,field_order:'tt'},{...video,color_transfer:'smpte2084'},{...video,width:4096}]){
+  assert.equal(mpeg2FieldSelection({...original,streams:[rejected,audio]},true).mode,'A');
+ }
+ assert.equal(mpeg2FieldSelection({...original,streams:[video]},true).reason,'existing-technical-gate');
+});

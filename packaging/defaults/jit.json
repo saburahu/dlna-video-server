@@ -201,5 +201,6 @@
     "legacyInputs": true,
     "wmaInputs": "source-clock-v1"
   },
+  "mpeg2TemporalFields": "disabled",
   "maxConcurrentSessions": 2
 }
