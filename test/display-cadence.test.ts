@@ -3,9 +3,18 @@ import {test} from 'node:test';
 import {classifyDisplayCadence, needsCadenceRefresh} from '../src/display-cadence.js';
 import {COMMON_AVC_CFR, commonAvcCadence} from '../src/compatible-container-cfr.js';
 import {jitArguments} from '../src/jit-stream.js';
-import {mpeg2FieldSelection} from '../src/mpeg2-input-scope.js';
+import {mpeg2FieldSelection,mpeg2TemporalFieldsPolicy} from '../src/mpeg2-input-scope.js';
 import {AutomaticCfrInputAudit} from '../src/receiver-playback-profile.js';
 import {mpeg2FieldTrialArguments,mpeg2JitArguments,mpeg2Seek} from '../src/mpeg2-jit-target.js';
+
+test('MPEG-2 temporal policy defaults on and fails closed for invalid settings',()=>{
+  assert.deepEqual(mpeg2TemporalFieldsPolicy(undefined),{enabled:true,reason:'default'});
+  assert.deepEqual(mpeg2TemporalFieldsPolicy('observed-5994-v1'),{enabled:true,reason:'configured'});
+  assert.deepEqual(mpeg2TemporalFieldsPolicy('disabled'),{enabled:false,reason:'disabled'});
+  for(const value of [null,true,0,'','unknown',{}]){
+    assert.deepEqual(mpeg2TemporalFieldsPolicy(value),{enabled:false,reason:'invalid-policy'});
+  }
+});
 
 const frames = (fps: number, count = 96, start = 0) =>
   Array.from({length: count}, (_, index) => ({pts: start + index / fps, progressive: true}));

@@ -2,7 +2,7 @@ import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
 import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
-import {MPEG2_TEMPORAL_FIELDS_POLICY,mpeg2CadenceReady,mpeg2FieldSelection,mpeg2InputDiagnostics,mpeg2InputEligibility,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
+import {MPEG2_TEMPORAL_FIELDS_POLICY,mpeg2CadenceReady,mpeg2FieldSelection,mpeg2InputDiagnostics,mpeg2InputEligibility,mpeg2TemporalFieldsPolicy,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
 import {commonAvcCadence,COMMON_AVC_CFR} from './compatible-container-cfr.js';
 import {cadenceCandidate,resolvedDisplayCadence,type DisplayCadenceEvidence} from './display-cadence.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
@@ -53,7 +53,7 @@ export interface ExperimentalJitPolicy {
   /** Explicit PC/receiver trial; default off until expanded MPEG-2 inputs are verified. */
   mpeg2InputTrial?:boolean; // Retired: ignored. Never grants a family-wide trial.
   mpeg2ReceiverTrials?:ReceiverMpeg2Trial[];
-  /** Explicit MPEG-2 temporal field policy; absent or disabled keeps the established grid. */
+  /** MPEG-2 temporal fields default on; explicit disabled or invalid values keep the established grid. */
   mpeg2TemporalFields?:'disabled'|typeof MPEG2_TEMPORAL_FIELDS_POLICY;
   automaticClients?:{version:typeof AUTOMATIC_CLIENT_VERSION;enabled:boolean;priority?:'automatic-first'|'individual-first';automaticOnlyDeviceIds?:string[];legacyInputs?:boolean;wmaInputs?:import('./wma-input-scope.js').WmaInputPolicy};
   clientAdmissions?:ClientAdmissions;
@@ -297,9 +297,11 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         const check=()=>{lease?.check();head?.check();};
         const target=p.policy.profiles.find(v=>v.id===p.targetProfile)!;
         const mpeg2Target=isMpeg2JitTarget(target);
-        const productFields=mpeg2Target&&entry.revisionedCadence===true&&p.mpeg2TemporalFields===MPEG2_TEMPORAL_FIELDS_POLICY;
-        const loopbackTrial=mpeg2Target&&overrides.mpeg2AutoFieldTrial===true&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress??'');
+        const temporalPolicy=mpeg2TemporalFieldsPolicy(p.mpeg2TemporalFields);
+        const productFields=mpeg2Target&&entry.revisionedCadence===true&&temporalPolicy.enabled;
+        const loopbackTrial=mpeg2Target&&temporalPolicy.enabled&&overrides.mpeg2AutoFieldTrial===true&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress??'');
         const autoFields=productFields||loopbackTrial;
+        if(mpeg2Target)stage('MPEG2_TEMPORAL_POLICY',{...temporalPolicy,revisionedCadence:entry.revisionedCadence===true,autoFields});
         let fieldTrial=false;
         const advertisedRequiresLow=mpeg2Target&&mpeg2InputEligibility(entry.lightweightProbe).requiresLowCadence===true;
         let displayCadence=entry.lightweightProbe?.displayCadence;

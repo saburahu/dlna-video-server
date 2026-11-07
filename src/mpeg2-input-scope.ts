@@ -6,6 +6,13 @@ import {sourceProtection} from './source-protection.js';
 
 const MPEG2_OUTPUT_AUDIO_RATE=48000;
 export const MPEG2_TEMPORAL_FIELDS_POLICY='observed-5994-v1';
+
+export function mpeg2TemporalFieldsPolicy(value:unknown){
+  if(value===undefined)return {enabled:true,reason:'default'};
+  if(value===MPEG2_TEMPORAL_FIELDS_POLICY)return {enabled:true,reason:'configured'};
+  if(value==='disabled')return {enabled:false,reason:'disabled'};
+  return {enabled:false,reason:'invalid-policy'};
+}
 // Verified by the existing continuous PCM clock and 48 kHz conversion path.
 // Historical routes keep their original rate checks and audio plans.
 const generalAudioRates=[24000,32000,44100,48000];
