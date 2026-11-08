@@ -12,7 +12,7 @@ export function nit(sid=1,tsid=1,onid=4,key?:number,reserved=Buffer.alloc(0)){
 }
 export function nitPacket(sid=1,tsid=1,onid=4,key?:number,cc=0){return packet(nit(sid,tsid,onid,key),0x10,cc);}
 export function totPacket(timeMs:number,cc=0){const s=Buffer.alloc(10);s[0]=0x73;s[1]=0x70;date(timeMs).copy(s,3);s[8]=0xf0;return packet(seal(s),0x14,cc);}
-export function fixture(){const b=syntheticTs(600,10);seal(b.subarray(5,17)).copy(b,5);
+export function fixture(){const b=syntheticTs(600,10);seal(b.subarray(5,17)).copy(b,5);seal(Buffer.from([2,0xb0,0,0,1,0xc1,0,0,0xe1,0,0xf0,0,2,0xe1,0x11,0xf0,0,15,0xe1,0x12,0xf0,0])).copy(b,193);
  for(let n=5;n<600;n+=100){packet(sdt(),0x11,n/100|0).copy(b,n*188);nitPacket(1,1,4,undefined,n/100|0).copy(b,(n+2)*188);
   const title=Buffer.from([0x4d,8,0x6a,0x70,0x6e,3,0x0e,0x54,0x56,0]),s=Buffer.alloc(26);s[0]=0x4e;s[1]=0xb0;s.writeUInt16BE(1,3);s[5]=0xc1;s.writeUInt16BE(1,8);s.writeUInt16BE(4,10);s.writeUInt16BE(9,14);date(base+10000).copy(s,16);s[23]=0x40;s[25]=title.length;packet(seal(Buffer.concat([s,title])),0x12,n/100|0).copy(b,(n+1)*188);
  }

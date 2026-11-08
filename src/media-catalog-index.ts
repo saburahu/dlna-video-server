@@ -16,7 +16,7 @@ export const photoCachePath=(file:string,root:string)=>path.relative(root,path.d
 export const canonicalPathKey=(file:string)=>process.platform==='win32'?path.resolve(file).toLowerCase():path.resolve(file);
 export const catalogSourceKey=(f:Fingerprint)=>snapshotHash(JSON.stringify({version:1,path:canonicalPathKey(f.path),size:f.size,mtimeMs:f.mtimeMs}));
 export interface CatalogRow {
- objectId:string; path:string; filename:string; container:'mp4'|'mkv'|'avi'|'wmv'|'asf'|'webp'; size:number; mtimeMs:number;
+ objectId:string; path:string; filename:string; container:'mp4'|'mkv'|'avi'|'wmv'|'asf'|'mov'|'webp'; size:number; mtimeMs:number;
  analysisKey:string; availability:'available'|'missing'; indexedAt:string; updatedAt:string;
  durationSeconds?:number; metadata?:unknown;
  probeStatus?:string; probeAttempts?:number;
@@ -136,9 +136,9 @@ export class MediaIndex {
   try {
    const mapped=await Promise.all(roots.map(async key=>{const configured=path.resolve(folders.find(f=>canonicalPathKey(f)===key)!);return {configured,real:await io.realpath(configured).catch(()=>configured)};}));
    const hierarchy=this.folders.begin(mapped);discovery.onDirectory=hierarchy.directory;
-   for await(const {file,stat:st,root} of discoverLibrary(roots,/\.(ts|m2ts|mts|mp4|mkv|avi|wmv|asf|webp)$/i,discovery,io)){
+   for await(const {file,stat:st,root} of discoverLibrary(roots,/\.(ts|m2ts|mts|mp4|mov|mkv|avi|wmv|asf|webp)$/i,discovery,io)){
      if(/\.webp$/i.test(file)&&photoCachePath(file,root))continue;
-     const pathKey=canonicalPathKey(file),encoded=/\.(mp4|mkv|avi|wmv|asf|webp)$/i.test(file);
+     const pathKey=canonicalPathKey(file),encoded=/\.(mp4|mov|mkv|avi|wmv|asf|webp)$/i.test(file);
      if(!/\.webp$/i.test(file))hierarchy.media(file,encoded?`experimental/item/${snapshotHash(pathKey).slice(0,32)}`:`item:${stableId(file)}`);
      if(!encoded){onRecording?.({file,stat:st});continue;}
      statCalls++;

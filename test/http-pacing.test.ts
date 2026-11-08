@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn, ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { syntheticTs } from "./ts-fixture.js";
+import {broadcastSyntheticTs as syntheticTs} from './recording-ts-fixture.js';
 import { summarize } from "../src/log-summary.js";
 
 test("実HTTP経路: PCR速度の188/192配信、Range、切断、試行ログ、再起動", { timeout: 90_000 }, async t => {
@@ -233,7 +233,7 @@ test("実HTTP経路: PCR速度の188/192配信、Range、切断、試行ログ�
   }
   // Missing PCR must not silently select a metadata/fixed speed.
   const noPcr = Buffer.from(source);
-  for (let offset = 2 * 188; offset < noPcr.length; offset += 188) noPcr[offset + 5] = 0;
+  for (let offset = 2 * 188; offset < noPcr.length; offset += 188) if(noPcr[offset+3]&0x20)noPcr[offset + 5] = 0;
   await fs.writeFile(path.join(dir, "media", "no-pcr.ts"), noPcr);
   const rescanned = await api("/api/scan", {});
   const noPcrId = rescanned.find((p: any) => p.title === "no-pcr").id;

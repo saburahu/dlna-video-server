@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
-import {syntheticTs} from './ts-fixture.js';
+import {broadcastSyntheticTs as syntheticTs} from './recording-ts-fixture.js';
 import {packetTime,timeSeekSlice,formatNpt} from '../src/time-seek.js';
 import {contentPacketLayout} from '../src/content-packet.js';
 

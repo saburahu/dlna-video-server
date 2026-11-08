@@ -1,3 +1,4 @@
+import {inputFacts} from '../src/input-facts.js';
 import {jitRecipeFingerprint} from '../src/jit-client-trial.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -102,4 +103,13 @@ test('malformed client trial records fail closed without breaking metadata Brows
  const empty={...cap,deviceId:'uuid:receiver-trial',sink:'',sinkHash:snapshotHash('')};
  for(const value of [null,{},[null],[{version:'jit-client-trial-v1',enabled:true,deviceId:empty.deviceId,sinkHash:empty.sinkHash,targetProfile:p.targetProfile,recipeFingerprint:jitRecipeFingerprint(p.policy.profiles[0]),reference:'test'}]])
  assert.equal(catalogJitCandidate(entry(),{...p,clientTrials:value as any},empty),undefined);
+});
+
+
+test('MOV uses existing receiver/executor gates and rejects unverified orientation/HDR; XAVC-like 4K PCM plan remains full transcode',()=>{
+ const e=entry();e.filename='capture.MOV';const probe=e.lightweightProbe;probe.format.format_name='mov,mp4,m4a,3gp,3g2,mj2';probe.streams[0].color_transfer='bt709';probe.inputFacts=inputFacts(probe);
+ assert.ok(catalogJitCandidate(e,p,cap));
+ probe.streams[0].side_data_list=[{side_data_type:'Display Matrix',rotation:90}];probe.inputFacts=inputFacts(probe);assert.equal(catalogJitCandidate(e,p,cap),undefined);
+ delete probe.streams[0].side_data_list;probe.streams[0].color_transfer='arib-std-b67';probe.inputFacts=inputFacts(probe);assert.equal(catalogJitCandidate(e,p,cap),undefined);
+ const camera=entry();camera.filename='camera.mp4';const c=camera.lightweightProbe;c.format={format_name:'mov,mp4,m4a,3gp,3g2,mj2',duration:'65',tags:{major_brand:'XAVC'}};Object.assign(c.streams[0],{codec_name:'h264',profile:'High',level:51,width:3840,height:2160,coded_width:3840,coded_height:2160});Object.assign(c.streams[1],{codec_name:'pcm_s16be',channels:2,sample_rate:'48000'});c.executionDecoders=['h264','pcm_s16be'];const before=catalogJitCandidate(camera,p,cap);assert.ok(before);c.inputFacts=inputFacts(c);assert.deepEqual(catalogJitCandidate(camera,p,cap),before);assert.equal(before.execution.strategy,'full-transcode');assert.equal(before.execution.sourceAudioCodec,'pcm_s16be');assert.equal(before.execution.video.width,1920);
 });

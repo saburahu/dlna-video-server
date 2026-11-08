@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {syntheticTs} from './ts-fixture.js';
+import {broadcastSyntheticTs as syntheticTs} from './recording-ts-fixture.js';
 
 test('1500 TS folder HTTP paging and repeated automatic scans create zero indexes; playback reuses and updates one', {timeout:60000},async t=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'pt3-pcr-folder-')),data=path.join(root,'state'),media=path.join(root,'録画','深い','1500番組');await fs.mkdir(media,{recursive:true});await fs.mkdir(path.join(data,'experimental-catalog'),{recursive:true});

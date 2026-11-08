@@ -1,3 +1,4 @@
+import {movInputIssue} from './input-facts.js';
 import {mpeg2TrialState} from './receiver-mpeg2-trial.js';
 import {mpeg2InputEligibility,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
 import {isMpeg2JitTarget} from './mpeg2-jit-target.js';
@@ -17,6 +18,7 @@ import {automaticWmaProInput} from './automatic-wmapro-input.js';
 export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPolicy,cap:CapabilitySnapshot){
  try{
   if(!p.catalogMetadataResources||!entry.lightweightProbe||entry.sourceStale)return;
+  if(movInputIssue(entry.filename,entry.lightweightProbe))return;
   const probe=entry.lightweightProbe,duration=Number(probe.format?.duration);
   if(!Number.isFinite(duration)||duration<=0)return;
   const source=sourceFromProbe(entry.fingerprint.path,entry.fingerprint,probe).characteristics;

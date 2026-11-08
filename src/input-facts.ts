@@ -1,0 +1,33 @@
+/** Observed header facts, never a playback/receiver certificate. Additive cache v1. */
+export const INPUT_FACTS_VERSION=1;
+const present=(s:any,keys:string[])=>Object.fromEntries(keys.filter(k=>s?.[k]!==undefined).map(k=>[k,s[k]]));
+export function inputFacts(probe:any){
+ const streams=(probe?.streams??[]).map((s:any)=>({
+  ...present(s,['index','codec_type','codec_name','codec_tag_string','profile','level','pix_fmt','bits_per_raw_sample','sample_fmt','sample_rate','channels','channel_layout','time_base','start_pts','start_time','duration_ts','duration','avg_frame_rate','r_frame_rate','field_order','width','height','coded_width','coded_height','sample_aspect_ratio','display_aspect_ratio','color_range','color_space','color_primaries','color_transfer','side_data_list','disposition']),
+  tags:present(s.tags,['language','handler_name','rotate']),
+  role:s.disposition?.attached_pic?'attached-picture':s.codec_type==='data'?'auxiliary-data':s.codec_type==='video'?'video-candidate':s.codec_type==='audio'?'audio-candidate':'other',
+  bitDepth:s.bits_per_raw_sample&&Number(s.bits_per_raw_sample)>0?Number(s.bits_per_raw_sample):/p(?:9|10|12|14|16)(?:le|be)?$/.test(s.pix_fmt??'')?Number(/p(9|10|12|14|16)/.exec(s.pix_fmt)![1]):/^yuvj?(?:420|422|444)p$/.test(s.pix_fmt??'')?8:undefined,
+  chroma:/^yuvj?(420|422|444)/.exec(s.pix_fmt??'')?.[1]
+ }));
+ const videos=streams.filter((s:any)=>s.role==='video-candidate'),audio=streams.filter((s:any)=>s.role==='audio-candidate');
+ const main=(s:any[])=>s.length===1?s[0].index:s.filter(x=>x.disposition?.default===1).length===1?s.find(x=>x.disposition?.default===1).index:undefined;
+ return {version:INPUT_FACTS_VERSION,scope:'bounded-header; no full-file timing or receiver proof',container:present(probe?.format,['format_name','start_time','duration','size','bit_rate']),
+  brands:present(probe?.format?.tags,['major_brand','minor_version','compatible_brands']),streams,
+  selection:{video:main(videos),audio:main(audio),method:'unique-or-explicit-default; executor mapping unchanged'},
+  unknown:['edit-list-semantics','full-duration-PTS','receiver-compatibility'],
+  normalizationRequired:streams.filter((s:any)=>s.codec_type==='video').flatMap((s:any)=>[...(s.bitDepth>8?['bit-depth']:[]),...(s.chroma&&s.chroma!=='420'?['chroma']:[]),...(s.color_range==='pc'?['range']:[]),
+   ...(['smpte2084','arib-std-b67'].includes(s.color_transfer)||s.color_primaries==='bt2020'||['bt2020nc','bt2020c'].includes(s.color_space)||s.side_data_list?.some((d:any)=>/dovi|mastering display|content light/i.test(d.side_data_type??''))?['hdr-color']:[]),
+   ...(s.side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix')||s.tags.rotate&&Number(s.tags.rotate)!==0?['orientation']:[])])};
+}
+/** MOV uses the existing full-transcode executor only; no new copy/remux admission. */
+export function movInputIssue(filename:string,probe:any):string|undefined {
+ if(!/\.mov$/i.test(filename))return;
+ const f=probe?.inputFacts;if(f?.version!==INPUT_FACTS_VERSION)return 'mov-input-facts-required';
+ if(f.normalizationRequired?.length)return 'mov-normalization-unverified:'+f.normalizationRequired.join(',');
+ const v=f.streams.filter((s:any)=>s.role==='video-candidate'),a=f.streams.filter((s:any)=>s.role==='audio-candidate');
+ if(v.length!==1||!a.length)return 'mov-primary-stream-layout-unverified';
+ if(v[0].bitDepth!==8||v[0].chroma!=='420')return 'mov-pixel-format-unverified';
+ if(v[0].side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix'&&d.rotation===undefined))return 'mov-display-matrix-unverified';
+ if([v[0].color_space,v[0].color_primaries,v[0].color_transfer].includes('smpte240m'))return 'mov-sdr-color-normalization-unverified';
+ if(!['bt709','smpte170m','bt470bg','smpte240m','iec61966-2-4'].includes(v[0].color_transfer))return 'mov-color-transfer-unverified';
+}

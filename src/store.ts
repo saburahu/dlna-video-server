@@ -1,3 +1,4 @@
+import {inspectTsSource,type TsSourceClassification} from './ts-source-classification.js';
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
@@ -27,6 +28,7 @@ export interface Program {
   duration?: number; width?: number; height?: number; videoCodec?: string;
   audioCodec?: string; bitrate?: number; station?: string; genre?: string;
   originalFilename?: string; displayTitle?: string; metadata?: RecordingMetadata;
+  sourceClassification?:TsSourceClassification;
   published: boolean; analysis: "pending" | "ok" | "fallback" | "error";
 }
 
@@ -36,7 +38,7 @@ const programsFile = path.join(dataDir, "programs.json");
 
 export let settings: Settings = {
   friendlyName: `DLNA Video Server (${os.hostname()})`, port: 19090, interfaceAddress: "",
-  folders: [], profile: "regza-zp2-buffered", udn: `uuid:${randomUUID()}`
+  folders: [], profile: "standard", udn: `uuid:${randomUUID()}`
 };
 export let programs: Program[] = [];
 export let systemUpdateId = 1;
@@ -90,6 +92,7 @@ export async function refreshMetadata(persist = true) {
    while(next < snapshot.length){
     const p = snapshot[next++];
     p.originalFilename = path.basename(p.filePath);
+    if(p.sourceClassification&&(p.sourceClassification.kind!=='broadcast-ts'||p.sourceClassification.playbackIssue))continue;
     const previous=p.metadata,metadata=await cache.lookup(p.filePath);
     if(p.metadata===previous){stationFromMetadata(p,metadata);p.metadata=metadata;}
     p.displayTitle = metadataDisplay(p).title;
@@ -102,7 +105,7 @@ export async function refreshMetadata(persist = true) {
 
 export async function ffprobeDiagnostic(filePath: string) {
   try {
-    const { stdout } = await execFileAsync(process.env.PT3_FFPROBE || "ffprobe", [
+    const { stdout } = await execFileAsync("ffprobe", [
       "-v", "error", "-print_format", "json", "-show_format", "-show_streams", filePath
     ], { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 });
     const data = JSON.parse(stdout);
@@ -135,16 +138,21 @@ async function scanProgramInventory(log: (category: string, message: string, det
   const next: Program[] = [];
   const observed:RecordingInventory['entries']=[];
   for await (const {file:filePath,stat} of inventory?.entries??discoverLibrary(roots,/\.(ts|m2ts|mts)$/i,discovery)) {
-    observed.push({file:filePath,stat});
     const old = existing.get(sourcePathKey(filePath));
+    // Previously registered recordings retain their ID and playback contract.
+    const changed=!old||old.size!==stat.size||old.modified!==stat.mtime.toISOString();
+    const sourceClassification:TsSourceClassification|undefined=old&&!old.sourceClassification?undefined:changed?await inspectTsSource(filePath,{size:stat.size,mtimeMs:stat.mtimeMs}).catch(()=>({version:1 as const,kind:'unknown-ts' as const,reason:'source-prefix-read-failed',scope:'bounded-prefix' as const})):old?.sourceClassification;
+    const recording=!sourceClassification||sourceClassification.kind==='broadcast-ts'&&!sourceClassification.playbackIssue;
+    if(recording)observed.push({file:filePath,stat});
+    if(sourceClassification&&!recording)log('SOURCE_CLASSIFICATION',sourceClassification.playbackIssue??sourceClassification.reason,{file:filePath,...sourceClassification});
     if (old && old.size === stat.size && old.modified === stat.mtime.toISOString()) {
       next.push(old); continue;
     }
     const base: Program = {
       id: old?.id??stableId(filePath), filePath, title: path.basename(filePath).replace(/\.(ts|m2ts|mts)$/i, ""),
-      size: stat.size, modified: stat.mtime.toISOString(), published: true, analysis: "pending"
+      size: stat.size, modified: stat.mtime.toISOString(), ...(sourceClassification?{sourceClassification}:{}), published: recording, analysis: "pending"
     };
-    // Indexing is stat-only; explicit diagnostics/metadata jobs own probing.
+    // New TS classification reads a bounded prefix; no decoding or full-file PSI scan.
     next.push(base);
   }
   const found=new Set(next.map(p=>sourcePathKey(p.filePath)));

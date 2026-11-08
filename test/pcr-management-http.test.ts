@@ -6,7 +6,7 @@ import path from 'node:path';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {syntheticTs} from './ts-fixture.js';
+import {broadcastSyntheticTs as syntheticTs} from './recording-ts-fixture.js';
 
 test('PCR management HTTP observes prefetch, pauses/resumes and persists policy across restart', {timeout:30000},async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'pt3-pcr-api-')),data=path.join(dir,'data'),media=path.join(dir,'media');await fs.mkdir(data);await fs.mkdir(media);

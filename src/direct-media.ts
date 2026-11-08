@@ -1,3 +1,4 @@
+import {movInputIssue} from './input-facts.js';
 import {randomUUID} from 'node:crypto';
 import {promises as fs} from 'node:fs';
 import {pipeline} from 'node:stream/promises';
@@ -18,6 +19,7 @@ const video=new Set(['h264','hevc','mpeg1video','mpeg2video','mpeg4','msmpeg4v1'
 const audio=new Set(['aac','mp3','mp2','ac3','eac3','dts','flac','opus','vorbis','wmav1','wmav2','wmapro','wmalossless','alac']);
 export function directCandidate(e:ExperimentalEntry){
  const p=e.lightweightProbe;
+ if(movInputIssue(e.filename,p))return;
  if(e.sourceStale||!p||sourceProtection(p)||!Array.isArray(p.streams))return;
  const formats=String(p.format?.format_name??'').split(',');
  const mime=formats.includes('matroska')?'video/x-matroska':formats.includes('avi')?'video/x-msvideo':formats.includes('asf')?'video/x-ms-asf':formats.includes('mp4')?'video/mp4':undefined;

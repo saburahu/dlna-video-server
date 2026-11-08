@@ -1,3 +1,4 @@
+import {inputFacts,movInputIssue} from './input-facts.js';
 import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
 import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
@@ -77,7 +78,8 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
   const file = jitMetadataPath(directory, fingerprint);
   const cached = await readShadowJson<{ fingerprint: Fingerprint; probe: any }>(file).catch(() => undefined);
   const cacheHit=!!(cached&&matchingFingerprint(cached.fingerprint,fingerprint)&&Number(cached.probe?.format?.duration)>0);
-  const probe=cacheHit?cached!.probe:JSON.parse((await execute(ffprobe(), ['-v', 'error', '-probesize','4194304','-analyzeduration','2000000', '-show_streams', '-show_format', '-of', 'json', fingerprint.path], { windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024,signal })).stdout);
+  const refreshFacts=cacheHit&&/\.mov$/i.test(fingerprint.path)&&cached!.probe.inputFacts?.version!==1;
+  const probe=cacheHit&&!refreshFacts?cached!.probe:JSON.parse((await execute(ffprobe(), ['-v', 'error', '-probesize','4194304','-analyzeduration','2000000', '-show_streams', '-show_format', '-of', 'json', fingerprint.path], { windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024,signal })).stdout);
   let headerProbe=false;
   if(probe.streams?.some((s:any)=>s.codec_type==='video'&&s.codec_name==='hevc'&&!s.field_order)&&!probe.inputPictureStructureEvidence){
     const result=await execute(ffmpeg(),['-nostdin','-hide_banner','-loglevel','info','-probesize','4194304','-analyzeduration','2000000','-i',fingerprint.path,'-map','0:v:0','-c:v','copy','-bsf:v','trace_headers','-frames:v','1','-f','null','-'],{windowsHide:true,timeout:30000,maxBuffer:1048576,signal});
@@ -108,8 +110,9 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
   const after = await fs.stat(fingerprint.path);
   assert.ok(after.size === fingerprint.size && after.mtimeMs === fingerprint.mtimeMs, 'Source changed during metadata probe');
   const decoders=await installedJitDecoders();if(JSON.stringify(probe.executionDecoders)!==JSON.stringify(decoders)){probe.executionDecoders=decoders;headerProbe=true;}
-  if(!cacheHit||headerProbe)await saveShadowJson(file, { fingerprint, probe });
-  return { probe, cacheHit };
+  probe.inputFacts=inputFacts(probe);
+  if(!cacheHit||headerProbe||refreshFacts)await saveShadowJson(file, { fingerprint, probe });
+  return { probe, cacheHit:cacheHit&&!refreshFacts };
 }
 
 type Runtime = Awaited<ReturnType<typeof createJitServer>>;
@@ -195,6 +198,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     if(entry.sourceStale||!cap||snapshotHash(cap.sink)!==cap.sinkHash||!profile)return;
     const mpeg2Trial=mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic');
     if(isMpeg2JitTarget(profile))trace('MPEG2_TRIAL_SELECTION',{sourceId:entry.objectId,deviceId:cap.deviceId,...mpeg2Trial,legacyGlobalFlagIgnored:p.mpeg2InputTrial===true});
+    const inputIssue=movInputIssue(entry.filename,entry.lightweightProbe);if(inputIssue){trace('CATALOG_INPUT_UNSUPPORTED',{sourceId:entry.objectId,reason:inputIssue});return;}
     if(isMpeg2JitTarget(profile)){const input=mpeg2InputEligibility(entry.lightweightProbe);if(mpeg2UnprocessableInput(entry.lightweightProbe)||(mpeg2Trial.wmaProInput||mpeg2Trial.dualAudio)&&!input.eligible){trace('MPEG2_INPUT_REJECTED',{sourceId:entry.objectId,reason:input.reason});return;}}
     if(scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,entry.lightweightProbe)&&!p._admission?.binding)return;
     const trial=matchingJitTrial(p.clientTrials,cap,profile);
@@ -332,6 +336,8 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
             return;
           }
         }
+        const actualInputIssue=movInputIssue(entry.filename,playbackProbe);
+        if(actualInputIssue){stage('INPUT_FACTS_REJECTED',{reason:actualInputIssue});res.writeHead(422,{'Content-Length':0});res.end();return;}
         stage('SOURCE_METADATA', { cacheHit: inspected.cacheHit }); stage('CACHE_LOOKUP', { metadata: inspected.cacheHit, cadence: 'incremental at start; fingerprint/policy checkpoint cache on seek' });
         assert.ok(Math.abs(Number(inspected.probe.format.duration) - resource(entry,remote,p)!.durationSeconds) < .001, 'Duration differs from catalog metadata');
         const devices = await deps.devices();check();
