@@ -1,3 +1,5 @@
+import {audioCopyPlan,audioCopyRequest,AUDIO_COPY_PROFILE,AUDIO_COPY_PROTOCOL,type AudioCopyPlan} from './audio-copy-plan.js';
+import {createAudioCopyRuntime} from './audio-copy-runtime.js';
 import {inputFacts,movInputIssue} from './input-facts.js';
 import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
@@ -39,6 +41,7 @@ import {discoverClientEndpoints} from './client-family-discovery.js';
 import {selectClientAdmission,type ClientAdmissions,type ClientAdmission} from './jit-client-admission.js';
 
 export interface ExperimentalJitPolicy {
+  audioCopyTrial?:{version:typeof AUDIO_COPY_PROFILE;enabled:boolean;scope:'isolated-experiment'};
   version: 'experimental-jit-v1'; enabled: boolean; targetProfile: string; policy: ShadowPolicy;
   capabilities: CapabilitySnapshot[];
   items: { objectId: string; sourceFingerprint: Fingerprint; durationSeconds: number }[];
@@ -63,7 +66,7 @@ export interface ExperimentalJitPolicy {
   /** Transient selected request view; never persisted by policy writers. */
   _admission?:Omit<ClientAdmission,'policy'>;
 }
-export interface JitResource { protocolInfo: string; durationSeconds: number; targetProfile: string; clientBinding?:string }
+export interface JitResource { audioCopy?:AudioCopyPlan; protocolInfo: string; durationSeconds: number; targetProfile: string; clientBinding?:string }
 export type JitTrace = (category: string, detail: unknown) => void;
 const normalizedIp = (s: string) => s.replace(/^::ffff:/, '');
 export const jitMetadataPath = (directory: string, fingerprint: Fingerprint) => path.join(directory, 'jit-metadata', `${snapshotHash(JSON.stringify({ version: 1, path: fingerprint.path, size: fingerprint.size, mtimeMs: fingerprint.mtimeMs }))}.json`);
@@ -134,6 +137,8 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     devices: async () => await readShadowJson<RegisteredDmp[]>(path.join(shadowDirectory(), 'devices.json')) ?? [], ...overrides };
   const automatic=createAutomaticJitClients(directory,trace,async(remote,known=[],diagnostic)=>
     (deps.discover??discoverClientEndpoints)(remote,[...known,...await deps.devices()],diagnostic));
+  const copyRuntime=createAudioCopyRuntime(trace);
+  let copyIsolation=false;
   const heads=new JitHeadPreparation();
   const selectionLogs=new Map<string,string>();
   const sessions = new Map<string, { key: string; runtime: Runtime }>();
@@ -150,6 +155,9 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     if(stamp===policyStamp&&policyValue)return policyValue;
     if(policyJob)return policyJob;
     policyJob=(async()=>{const p = await readShadowJson<ExperimentalJitPolicy>(path.join(directory, 'jit.json')).catch(() => undefined);
+    const dataDirectory=process.env.PT3_AVC_COPY_EXPERIMENT==='isolated-only'&&process.env.PT3_DATA_DIR?path.resolve(process.env.PT3_DATA_DIR):undefined;
+    const settings=dataDirectory?await readShadowJson<any>(path.join(dataDirectory,'settings.json')).catch(()=>undefined):undefined;
+    copyIsolation=process.env.PT3_AVC_COPY_EXPERIMENT==='isolated-only'&&!!dataDirectory&&path.resolve(directory)===path.join(dataDirectory,'experimental-catalog')&&path.resolve(process.env.PT3_EXPERIMENTAL_CATALOG_DIR??'')===path.resolve(directory)&&settings&&Number.isSafeInteger(settings.port)&&![19090,19190,19143].includes(settings.port)&&/^uuid:[a-f0-9-]+$/i.test(settings.udn??'')&&p?.automaticClients?.enabled!==true;
     const fingerprint=snapshotHash(JSON.stringify(p??null));if(policyFingerprint!==undefined&&policyFingerprint!==fingerprint)policyRevision++;policyFingerprint=fingerprint;
     if (!p?.enabled || p.version !== 'experimental-jit-v1' || !Array.isArray(p.items) || !Array.isArray(p.capabilities) || !p.policy?.profiles) return undefined;
     // Diagnostic identity scope, never a family-classification feature. Keep the
@@ -190,7 +198,14 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     }
     return dualAudioBinding(receiverCfrBinding(binding,correction),dual);
   }
+  function copyResource(entry:ExperimentalEntry,remote:string,p:ExperimentalJitPolicy|undefined):JitResource|undefined {
+    const result=audioCopyPlan(entry,p,remote,copyIsolation);
+    if(p?.audioCopyTrial?.enabled){const key='copy/'+remote+'/'+entry.objectId,value=result.reason;if(selectionLogs.get(key)!==value){selectionLogs.set(key,value);trace('AUDIO_COPY_ELIGIBILITY',{sourceId:entry.objectId,isolated:!!copyIsolation,reason:value,accepted:!!result.plan});}}
+    if(!result.plan)return;const plan=result.plan;
+    return {protocolInfo:plan.transport.protocolInfo,durationSeconds:plan.duration,targetProfile:AUDIO_COPY_PROFILE,clientBinding:plan.binding,audioCopy:plan};
+  }
   function resource(entry: ExperimentalEntry, remote: string, p: ExperimentalJitPolicy): JitResource | undefined {
+    const copy=copyResource(entry,remote,p);if(copy)return copy;
     const resolved=clientPolicy(p,remote);if(!resolved)return; p=resolved;
     const item = entry.objectId.startsWith('experimental/catalog-item/')?undefined:p.items.find(i => i.objectId === entry.objectId);
     const cap = p.capabilities.find(c => normalizedIp(c.remoteIp) === normalizedIp(remote));
@@ -233,7 +248,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     })))}),
     automaticStatus:()=>({...automatic.status(),revision:(automatic.status().revision+policyRevision)>>>0}),
     async revision(){await policy();return (automatic.status().revision+policyRevision)>>>0;},
-    closeAutomatic:()=>automatic.close(),
+    closeAutomatic:async()=>{await copyRuntime.stop();await automatic.close();},
     async client(req: IncomingMessage) {
       const remote = normalizedIp(req.socket.remoteAddress || '');
       if (!['127.0.0.1', '::1'].includes(remote)) return remote;
@@ -248,7 +263,8 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
       return remote;
     },
     async decorate(entry: ExperimentalEntry, remote: string): Promise<ExperimentalEntry> {
-      const p = clientPolicy(await policy(),remote);
+      const raw=await policy(),copy=copyResource(entry,remote,raw);if(copy)return {...entry,jit:copy};
+      const p = clientPolicy(raw,remote);
       const cap=p?.capabilities.find(c=>normalizedIp(c.remoteIp)===normalizedIp(remote));
       if(p?.catalogMetadataResources&&cap&&p.items.some(i=>i.objectId===entry.objectId)&&entry.lightweightProbe){
         const generic=catalogJitCandidate(entry,p,cap);
@@ -260,15 +276,16 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     },
     async genericView(){return !!(await policy())?.catalogGenericView;},
     async protocolInfos(remote: string, entries: ExperimentalEntry[]) {
-      const p = clientPolicy(await policy(),remote),cap=p?.capabilities.find(c=>normalizedIp(c.remoteIp)===normalizedIp(remote));
+      const raw=await policy(),copyProtocols=entries.some(e=>copyResource(e,remote,raw))?[AUDIO_COPY_PROTOCOL]:[];
+      const p = clientPolicy(raw,remote),cap=p?.capabilities.find(c=>normalizedIp(c.remoteIp)===normalizedIp(remote));
       const target=p?.policy.profiles.find(v=>v.id===p.targetProfile);
       const trial=cap&&target?matchingJitTrial(p?.clientTrials,cap,target):undefined;
       const generic=p?.catalogMetadataResources&&cap&&snapshotHash(cap.sink)===cap.sinkHash&&(target?.transport.value.profileName==='AVC_TS_JP_AAC_T'||!!target&&isMpeg2JitTarget(target))&&target.transport.value.framing==='jp-content-packet'&&
         (trial||parseSinkProtocolInfo(cap.sink).some(s=>s.protocol==='http-get'&&s.profileName===target.transport.value.profileName&&s.mime===target.transport.value.mime)&&
         p.policy.observations.some(o=>o.deviceId===cap.deviceId&&o.sinkHash===cap.sinkHash&&o.observation.profileId===p.targetProfile&&o.observation.outcome==='success'&&o.observation.framing==='jp-content-packet'));
-      return p && (generic||entries.some(e => resource(e, remote, p))) ? [target&&isMpeg2JitTarget(target)?MPEG2_JIT_PROTOCOL:JIT_PROTOCOL] : [];
+      return [...new Set([...copyProtocols,...(p && (generic||entries.some(e => !copyResource(e,remote,p)&&resource(e, remote, p))) ? [target&&isMpeg2JitTarget(target)?MPEG2_JIT_PROTOCOL:JIT_PROTOCOL] : [])])];
     },
-    status() { return [...sessions.entries()].map(([client, s]) => ({ client, ...s.runtime.status() })); },
+    status() { return [...[...sessions.entries()].map(([client, s]) => ({ client, ...s.runtime.status() })),...copyRuntime.status()]; },
     busy:()=>requests.status().occupied>0,
     async deliver(req: IncomingMessage, res: ServerResponse, entry: ExperimentalEntry, observe?: (signal?:AbortSignal,refineMpeg2?:boolean,refineFields?:boolean)=>Promise<DisplayCadenceEvidence|undefined>) {
       const {began,generation,requestId}=receive(req), remote = await this.client(req), sessionId = `${remote}/${entry.objectId}`;
@@ -278,6 +295,21 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
       const stage = (name: string, detail: unknown = {}) => trace('EXPERIMENTAL_JIT_STAGE', { sourceId: entry.objectId,client:remote,requestId,generation, stage: name, secondsSinceGet: (performance.now() - began) / 1000, detail });
       stage('GET_RECEIVED', { method: req.method, headers: req.headers });
       try {
+        const copyPolicy=await policy(),copy=copyResource(entry,remote,copyPolicy);
+        if(copy?.audioCopy){
+          assert(![19090,19190,19143].includes(req.socket.localPort??0),'Copy experiment cannot use protected ports');
+          const binding=new URL(req.url??'/', 'http://localhost').searchParams.get('clientBinding');
+          if(binding!==copy.clientBinding){res.writeHead(409).end();return;}
+          const request=audioCopyRequest(req.method,req.headers,copy.audioCopy);
+          if(request.status){trace('AUDIO_COPY_REQUEST_REJECTED',{requestId,...request});res.writeHead(request.status,{'Content-Length':0}).end();return;}
+          if(req.method==='GET'){lease=requests.begin(remote,generation,requestId,res,copyPolicy?.maxConcurrentSessions??2);if(!lease)return;await lease.ready();}
+          const inspected=await deps.inspect(directory,entry.fingerprint,preparationSignal());
+          const actual=copyResource({...entry,lightweightProbe:inspected.probe},remote,copyPolicy);
+          assert(actual?.clientBinding===copy.clientBinding,'Copy source facts differ from advertised plan');
+          if(req.method==='GET')for(const [id,old]of sessions)if(id.startsWith(remote+'/')){await old.runtime.stop();sessions.delete(id);}
+          stage('AUDIO_COPY_SELECTION',{strategy:'audio-transcode',plan:copy.audioCopy,receiverVerified:false,fallback:'Existing 1080 full-transcode remains an independent candidate; never switch this URL'});
+          await copyRuntime.deliver(req,res,copy.audioCopy,remote,requestId,preparationSignal());return;
+        }
         await this.observeClient(req);
         const cached=await policy(),resolution=cached?resolveJitClient(cached,remote):undefined;
         if(!resolution?.profile||cached?.automaticClients?.priority==='automatic-first')await automatic.refresh(remote);

@@ -63,3 +63,10 @@
 - MOVは通常動画として認識し、InputFacts v1に実container/brand・stream・回転・色/HDR・音声・未知情報を保持する。認識と実行可否は分離し、既存受信機/出力ゲートを維持する。未検証の回転/HDR/bit depth等をタグ書き換えで許可しない。edit listの完全解析や実機成功をprobe済みと扱わない。
 - 新規TSだけ先頭256KiBのPAT/PMT/実SDTとCRC・service対応、AVCHD配置/streamを照合する。カメラ候補・分類不明は管理記録と理由を保持し、放送録画用res/HTTP/PCR処理を許可しない。既登録TSのID/契約は引き継ぎ、全件再分類しない。分類済みソースの版変更時だけ再評価する。
 - InputFactsは既存cadence/cacheに追加し、全件失効・全編解析をしない。Direct/Remux/音声のみ変換は実行器と契約検証が接続されるまで広告しない。詳細はCAMERA_INPUT_RECOGNITION.mdを参照。
+
+## 撮影動画対応 第2工程
+
+- H.264コピー＋PCM→AACは通常ContentDirectory/HTTP入口へ接続した隔離実験。通常既定では無効。`CAMERA_AUDIO_COPY_TRIAL.md`を参照し、明示環境・独立data/catalog・非保護ポート・trial許可を同時に要求する。
+- 4K出力に1080向けPNを付けない。受信機snapshotは識別bindingであり、4K互換性の証明ではない。映像の圧縮AU・色・寸法を保持し、補助trackをmapしない。
+- 開始Seekはkeyframe pre-rollの実PTSを広告し、元EOFまで配信する。途中有限終了位置はB-frameと音声終端の整合が未確立のため406。64ms監査を緩和しない。
+- 既存1080 full-transcode、MPEG-2の並べ替え／startup既定値、2音声、録画契約は維持する。PCでの映像コピー・独立復号を実機4K成功と記録しない。

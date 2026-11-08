@@ -455,7 +455,12 @@
     "tools/verify-jit-output.test.mjs",
     "tools/verify-synthetic.mjs",
     "tsconfig.build.json",
-    "tsconfig.json"
+    "tsconfig.json",
+    "CAMERA_AUDIO_COPY_TRIAL.md",
+    "src/audio-copy-plan.ts",
+    "src/audio-copy-runtime.ts",
+    "test/audio-copy-http.test.ts",
+    "test/audio-copy-plan.test.ts"
   ],
   "reviewedReceiverModelDocs": {
     "README.md": {

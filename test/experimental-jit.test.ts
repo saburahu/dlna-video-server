@@ -81,7 +81,8 @@ test('generic catalog view bypasses fixture overlay, exposes target contract and
 
 test('Experimental JIT dispatch accepts five strategy modes without silent legacy fallback', () => {
   assert.equal(jitExecutorKind('full-transcode'), 'software-main40-jp');
-  for (const mode of ['direct', 'remux', 'audio-transcode', 'video-transcode'] as const) assert.equal(jitExecutorKind(mode), 'not-connected');
+  assert.equal(jitExecutorKind('audio-transcode'), 'h264-copy-aac-experimental');
+  for (const mode of ['direct', 'remux', 'video-transcode'] as const) assert.equal(jitExecutorKind(mode), 'not-connected');
 });
 
 test('overlapping GET preparation converges on latest request rather than late old preparation or 409', {timeout:10000},async t=>{

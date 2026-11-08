@@ -4,6 +4,7 @@ import type { Mode } from './playback-decision.js';
 export function jitExecutorKind(strategy: Mode) {
   switch (strategy) {
     case 'full-transcode': return 'software-main40-jp' as const;
-    case 'direct': case 'remux': case 'audio-transcode': case 'video-transcode': return 'not-connected' as const;
+    case 'audio-transcode': return 'h264-copy-aac-experimental' as const;
+    case 'direct': case 'remux': case 'video-transcode': return 'not-connected' as const;
   }
 }
