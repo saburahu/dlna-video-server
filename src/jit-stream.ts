@@ -1,4 +1,5 @@
 import {AAC_ORIGIN_FILTER} from './mp4-aac-origin.js';
+import type {DisplayGeometry} from './display-geometry.js';
 import {COMMON_AVC_CFR,COMPATIBLE_CONTAINER_CFR} from './compatible-container-cfr.js';
 import {receiverCfrFirstTick,type ReceiverCfr} from './receiver-cfr-trial.js';
 import assert from 'node:assert/strict';
@@ -13,7 +14,7 @@ const require=createRequire(import.meta.url);
 const Packet=require('aribts/lib/packet') as new(b:Buffer)=>{decode():{PID:number;payload_unit_start_indicator:number;data_byte?:Buffer}};
 export interface JitStats {packets:number;audioFrames:number;videoPictures:number;pcrIntervals:number;maxPcrMs:number;ttsWraps:number;firstPcr?:number;lastPcr?:number;firstVideoPts?:number;lastVideoPts?:number;firstAudioPts?:number;lastAudioPts?:number;lastAudioFramePts?:number;minVideoDelta?:number;maxHeldBytes:number}
 export const newJitStats=():JitStats=>({packets:0,audioFrames:0,videoPictures:0,pcrIntervals:0,maxPcrMs:0,ttsWraps:0,maxHeldBytes:0});
-export interface JitSourceTransforms {deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
+export interface JitSourceTransforms {geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
 export function jitArguments(source:string,minimumTicks:number,seconds:number,seek?:JitSeekPlan,clock?:QuantizedTimingPolicy,encoderNominalRate?:string,transforms:JitSourceTransforms={}){
  assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0&&seconds>0&&Number.isFinite(seconds));
  const a=negativeControlVideoArguments(source,'pipe:1',1,seconds);a.splice(a.indexOf('-frames:v'),2);a.splice(a.indexOf('-an'),1);
@@ -56,6 +57,14 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
   }
  }
  if(transforms.aspectFit)a[a.indexOf('-vf')+1]=a[a.indexOf('-vf')+1].replace('scale=1920:1080:flags=lanczos',"scale=w='if(gt(dar,16/9),1920,trunc(1080*dar/2)*2)':h='if(gt(dar,16/9),trunc(1920/dar/2)*2,1080)':flags=lanczos,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1");
+ if(transforms.geometry){
+  // Explicit normalization, once only. Keep timestamp selection and all encoder/TS settings.
+  a.splice(a.indexOf('-i'),0,'-noautorotate','-display_rotation:v:0','0');
+  const vf=a.indexOf('-vf')+1;
+  a[vf]=[...transforms.geometry.filters,a[vf]].join(',');
+  if(transforms.aspectFit)a[vf]=a[vf].replaceAll('trunc(1080*dar/2)','round(1080*dar/2)').replaceAll('trunc(1920/dar/2)','round(1920/dar/2)');
+  a.splice(a.indexOf('-f'),0,'-map_metadata','-1','-metadata:s:v:0','rotate=0');
+ }
  if(transforms.fullRange){a[a.indexOf('-vf')+1]=a[a.indexOf('-vf')+1].replace('flags=lanczos','flags=lanczos:in_range=pc:out_range=tv');a.splice(a.indexOf('-f'),0,'-color_range','tv');}
  const deinterlace=transforms.deinterlace?'bwdif=mode=send_frame:parity=auto:deint=all,':'';
  const audit='showinfo=checksum=0,';

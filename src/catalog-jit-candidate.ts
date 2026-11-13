@@ -1,4 +1,4 @@
-import {movInputIssue} from './input-facts.js';
+import {movInputIssue,movGeometryPlan} from './input-facts.js';
 import {mpeg2TrialState} from './receiver-mpeg2-trial.js';
 import {mpeg2InputEligibility,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
 import {isMpeg2JitTarget} from './mpeg2-jit-target.js';
@@ -42,7 +42,7 @@ export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPol
   const target=trial?trialProfile(profile,trial):{...profile,video:{...profile.video,evidence:evidence!},audio:{...profile.audio,evidence:evidence!},transport:{...profile.transport,evidence:evidence!}};
   const decision=decidePlayback({source,sinkProtocolInfo:cap.sink,profiles:[target],observations,diagnosticTargets:trial?[{profileId:profile.id,reference:trial.reference}]:undefined,capabilities:jitSourceCapabilities(p.policy.capabilities,probe)});
   const candidate=decision.candidates.find(c=>c.target.id===target.id);if(!candidate)return;
-  const execution=planJitExecution(source,candidate);
+  const execution=planJitExecution(source,candidate,movGeometryPlan(entry.filename,probe));
   return {duration,execution,decision,verification:trial?'diagnostic-only; client-scoped trial; runtime validation required':'metadata-admitted; runtime validation required'};
  }catch{return;}
 }

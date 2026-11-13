@@ -96,6 +96,16 @@ export class MediaIndex {
  }
  recoverProbes(){this.db.exec("UPDATE media SET probe_status='pending' WHERE probe_status='probing'");}
  queueHeaderProbes(){this.db.exec("UPDATE media SET probe_status='pending',probe_attempts=0 WHERE availability='available' AND probe_status='ready' AND json_valid(metadata) AND coalesce(json_extract(metadata,'$.colorMetadataVersion'),0)<2 AND EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s WHERE (instr(','||coalesce(json_extract(metadata,'$.format.format_name'),'')||',',',mp4,')>0 AND json_extract(s.value,'$.codec_name')='h264' OR instr(','||coalesce(json_extract(metadata,'$.format.format_name'),'')||',',',matroska,')>0 AND json_extract(s.value,'$.codec_name')='hevc'))");this.db.exec("UPDATE media SET probe_status='pending',probe_attempts=0 WHERE probe_status='ready' AND json_valid(metadata) AND json_extract(metadata,'$.inputPictureStructureEvidence') IS NULL AND EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s WHERE json_extract(s.value,'$.codec_name')='hevc' AND json_extract(s.value,'$.field_order') IS NULL)");}
+ /** Add only missing MOV display-header facts; preserve identity, source key and cadence. */
+ queueMovDisplayHeaders(){
+  this.db.exec(`UPDATE media SET probe_status='pending',probe_attempts=0
+   WHERE availability='available' AND container='mov' AND probe_status='ready'
+    AND CASE WHEN json_valid(metadata) THEN
+     coalesce(json_extract(metadata,'$.movDisplayHeader.version'),0)<1
+     AND EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s, json_each(s.value,'$.side_data_list') d
+      WHERE json_extract(s.value,'$.codec_type')='video' AND json_extract(d.value,'$.side_data_type')='Display Matrix')
+    ELSE 0 END`);
+ }
  queueCadenceRefresh(){
   this.db.function('needs_cadence_refresh', {deterministic:true}, metadata => typeof metadata==='string'&&needsCadenceRefresh(JSON.parse(metadata))?1:0);
   this.db.exec(`UPDATE media SET probe_status='pending',probe_attempts=0 WHERE availability='available'

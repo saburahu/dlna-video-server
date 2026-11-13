@@ -1,3 +1,4 @@
+import {displayGeometry} from './display-geometry.js';
 /** Observed header facts, never a playback/receiver certificate. Additive cache v1. */
 export const INPUT_FACTS_VERSION=1;
 const present=(s:any,keys:string[])=>Object.fromEntries(keys.filter(k=>s?.[k]!==undefined).map(k=>[k,s[k]]));
@@ -12,7 +13,7 @@ export function inputFacts(probe:any){
  const videos=streams.filter((s:any)=>s.role==='video-candidate'),audio=streams.filter((s:any)=>s.role==='audio-candidate');
  const main=(s:any[])=>s.length===1?s[0].index:s.filter(x=>x.disposition?.default===1).length===1?s.find(x=>x.disposition?.default===1).index:undefined;
  return {version:INPUT_FACTS_VERSION,scope:'bounded-header; no full-file timing or receiver proof',container:present(probe?.format,['format_name','start_time','duration','size','bit_rate']),
-  brands:present(probe?.format?.tags,['major_brand','minor_version','compatible_brands']),streams,
+  brands:present(probe?.format?.tags,['major_brand','minor_version','compatible_brands']),...(probe.movDisplayHeader?{movDisplayHeader:probe.movDisplayHeader}:{}),streams,
   selection:{video:main(videos),audio:main(audio),method:'unique-or-explicit-default; executor mapping unchanged'},
   unknown:['edit-list-semantics','full-duration-PTS','receiver-compatibility'],
   normalizationRequired:streams.filter((s:any)=>s.codec_type==='video').flatMap((s:any)=>[...(s.bitDepth>8?['bit-depth']:[]),...(s.chroma&&s.chroma!=='420'?['chroma']:[]),...(s.color_range==='pc'?['range']:[]),
@@ -23,11 +24,26 @@ export function inputFacts(probe:any){
 export function movInputIssue(filename:string,probe:any):string|undefined {
  if(!/\.mov$/i.test(filename))return;
  const f=probe?.inputFacts;if(f?.version!==INPUT_FACTS_VERSION)return 'mov-input-facts-required';
- if(f.normalizationRequired?.length)return 'mov-normalization-unverified:'+f.normalizationRequired.join(',');
+ const geometry=displayGeometry(probe.streams?.find((s:any)=>s.codec_type==='video'),probe.movDisplayHeader);
+ const pending=f.normalizationRequired?.filter((s:string)=>s!=='orientation'||!geometry.plan);
+ if(pending?.length)return 'mov-normalization-unverified:'+pending.join(',');
+ if(geometry.issue)return 'mov-display-geometry-unverified:'+geometry.issue;
  const v=f.streams.filter((s:any)=>s.role==='video-candidate'),a=f.streams.filter((s:any)=>s.role==='audio-candidate');
  if(v.length!==1||!a.length)return 'mov-primary-stream-layout-unverified';
  if(v[0].bitDepth!==8||v[0].chroma!=='420')return 'mov-pixel-format-unverified';
+ if(geometry.plan){
+  if(!['h264','hevc'].includes(v[0].codec_name)||!(v[0].field_order==='progressive'||v[0].codec_name==='hevc'&&!v[0].field_order&&probe.inputPictureStructure==='frame-sequence'))return 'mov-oriented-decoder-scan-unverified';
+  if(v[0].color_range!=='tv'||v[0].color_space!=='bt709'||v[0].color_primaries!=='bt709'||v[0].color_transfer!=='bt709')return 'mov-oriented-sdr-color-unverified';
+  const rate=(s:unknown)=>{const m=/^(\d+)\/(\d+)$/.exec(String(s));return m&&Number(m[1])>0&&Number(m[2])>0?Number(m[1])/Number(m[2]):undefined;};
+  const nominal=rate(v[0].r_frame_rate),average=rate(v[0].avg_frame_rate);if(!nominal||!average||nominal>30.001||average>31)return 'mov-oriented-temporal-rate-unverified';
+ }
  if(v[0].side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix'&&d.rotation===undefined))return 'mov-display-matrix-unverified';
  if([v[0].color_space,v[0].color_primaries,v[0].color_transfer].includes('smpte240m'))return 'mov-sdr-color-normalization-unverified';
  if(!['bt709','smpte170m','bt470bg','smpte240m','iec61966-2-4'].includes(v[0].color_transfer))return 'mov-color-transfer-unverified';
+}
+/** Same plan at admission and runtime; missing/unsafe MOV facts cannot enable geometry filters. */
+export function movGeometryPlan(filename:string,probe:any){
+ if(!/\.mov$/i.test(filename))return;
+ const issue=movInputIssue(filename,probe);if(issue)throw Error(issue);
+ return displayGeometry(probe.streams?.find((s:any)=>s.codec_type==='video'),probe.movDisplayHeader).plan;
 }

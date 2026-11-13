@@ -461,7 +461,11 @@
     "src/audio-copy-plan.ts",
     "src/audio-copy-runtime.ts",
     "test/audio-copy-http.test.ts",
-    "test/audio-copy-plan.test.ts"
+    "test/audio-copy-plan.test.ts",
+    "src/display-geometry.ts",
+    "src/mov-display-header.ts",
+    "test/display-geometry.test.ts",
+    "MOV_DISPLAY_NORMALIZATION.md"
   ],
   "reviewedReceiverModelDocs": {
     "README.md": {

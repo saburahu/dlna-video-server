@@ -17,7 +17,7 @@ export const DEFAULT_SCAN_INTERVAL_MS=30*60*1000;
 export interface RecordingScanState {file:string;size:number;mtimeMs:number}
 export function compactCatalogProbe(probe:any){
  const fields=['index','codec_type','codec_name','codec_tag_string','sample_fmt','start_pts','duration_ts','profile','level','coded_width','coded_height','width','height','pix_fmt','field_order','channels','channel_layout','sample_rate','time_base','r_frame_rate','avg_frame_rate','start_time','duration','tags','disposition','sample_aspect_ratio','display_aspect_ratio','bits_per_raw_sample','color_range','color_space','color_transfer','color_primaries','side_data_list'];
- return {inputFacts:inputFacts(probe),colorMetadataVersion:2,...(sourceProtection(probe)?{protection:sourceProtection(probe)}:{}),format:{duration:probe.format?.duration,format_name:probe.format?.format_name,start_time:probe.format?.start_time,size:probe.format?.size,bit_rate:probe.format?.bit_rate,tags:Object.fromEntries(['major_brand','minor_version','compatible_brands','creation_time'].filter(k=>probe.format?.tags?.[k]!==undefined).map(k=>[k,probe.format.tags[k]]))},executionDecoders:probe.executionDecoders,inputPictureStructure:probe.inputPictureStructure,inputPictureStructureEvidence:probe.inputPictureStructureEvidence,displayCadence:probe.displayCadence,streams:(probe.streams??[]).map((s:any)=>Object.fromEntries(fields.filter(k=>s[k]!==undefined).map(k=>[k,s[k]])))};
+ return {movDisplayHeader:probe.movDisplayHeader,inputFacts:inputFacts(probe),colorMetadataVersion:2,...(sourceProtection(probe)?{protection:sourceProtection(probe)}:{}),format:{duration:probe.format?.duration,format_name:probe.format?.format_name,start_time:probe.format?.start_time,size:probe.format?.size,bit_rate:probe.format?.bit_rate,tags:Object.fromEntries(['major_brand','minor_version','compatible_brands','creation_time'].filter(k=>probe.format?.tags?.[k]!==undefined).map(k=>[k,probe.format.tags[k]]))},executionDecoders:probe.executionDecoders,inputPictureStructure:probe.inputPictureStructure,inputPictureStructureEvidence:probe.inputPictureStructureEvidence,displayCadence:probe.displayCadence,streams:(probe.streams??[]).map((s:any)=>Object.fromEntries(fields.filter(k=>s[k]!==undefined).map(k=>[k,s[k]])))};
 }
 function waitForObservation<T>(work:Promise<T>,signal:AbortSignal){
  return new Promise<T>((resolve,reject)=>{
@@ -84,7 +84,7 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
   const p=await policy();if(closed)return;stats.scanIntervalMs=p?.scanIntervalMs??DEFAULT_SCAN_INTERVAL_MS;stats.automaticEnabled=p?.enabled===true;
   if(!p?.enabled&&!force){stats.running=false;stats.queued=0;return;}
   new DiagnosticLog(directory).assertSeparate(folders());
-  db??=await openMediaIndex(directory);if(!stats.running){db.recoverProbes();db.queueHeaderProbes();db.queueCadenceRefresh();stats.running=true;}
+  db??=await openMediaIndex(directory);if(!stats.running){db.recoverProbes();db.queueHeaderProbes();db.queueMovDisplayHeaders();db.queueCadenceRefresh();stats.running=true;}
   if(force||Date.now()-lastScan>=Math.max(1000,stats.scanIntervalMs)){
    if(!force&&dependencies.busy?.()){stats.deferredReason='playback-active';return;}
    stats.deferredReason=null;stats.scanState='scanning';stats.lastScanStartedAt=new Date().toISOString();stats.lastError=null;

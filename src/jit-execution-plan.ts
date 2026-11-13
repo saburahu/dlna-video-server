@@ -5,9 +5,11 @@ import {minimumRemovalTicks} from './cadence-normalization.js';
 import {jitExecutorKind} from './jit-strategy.js';
 import {assertJitSource,LEGACY_VIDEO_DECODERS} from './jit-source-support.js';
 import {isMpeg2JitTarget,planMpeg2Jit} from './mpeg2-jit-target.js';
+import type {DisplayGeometry} from './display-geometry.js';
 
 /** Supported executor contract, not a source title/model rule or an unknown fallback. */
-export function planJitExecution(source:MediaCharacteristics, candidate:DecisionCandidate) {
+export function planJitExecution(source:MediaCharacteristics, candidate:DecisionCandidate,geometry?:DisplayGeometry) {
+  assert.ok(!geometry||!isMpeg2JitTarget(candidate.target),'Oriented MOV requires the verified AVC output contract');
   if(isMpeg2JitTarget(candidate.target))return planMpeg2Jit(source,candidate);
   assert.ok(!candidate.blockers.length && jitExecutorKind(candidate.strategy)==='software-main40-jp', 'Decision executor not connected');
   const v=candidate.target.video.value,a=candidate.target.audio.value,t=candidate.target.transport.value,r=ENCODE_RECIPE;
@@ -18,8 +20,8 @@ export function planJitExecution(source:MediaCharacteristics, candidate:Decision
   assert.ok(candidate.transforms.some(x=>['video-codec','resize','profile-level-normalization','video-format-normalization','cadence-normalization'].includes(x.kind)),'Executor would perform video work outside decision');
   const ratio=source.video.displayAspectRatio?.split(':').map(Number),explicitDar=ratio&&ratio[0]>0&&ratio[1]>0?ratio[0]/ratio[1]:undefined;
   const legacyDimensions=explicitDar===undefined&&(LEGACY_VIDEO_DECODERS as readonly string[]).includes(source.video.codec)&&source.video.codedWidth!>0&&source.video.codedHeight!>0;
-  const dar=explicitDar??(legacyDimensions?source.video.codedWidth!/source.video.codedHeight!:undefined);
-  return {strategy:candidate.strategy,transforms:candidate.transforms,sourceVideoCodec:source.video.codec,sourceAudioCodec:source.audio!.codec,fullRange:!!source.video.fullRange,...(legacyDimensions?{aspectFitEvidence:'legacy dimensions choose aspect-preserving scale; filter uses decoded SAR/DAR'}:{}),aspectFit:dar!==undefined&&Number.isFinite(dar)&&Math.abs(dar-16/9)>.01,
+  const dar=geometry?.displayDar??explicitDar??(legacyDimensions?source.video.codedWidth!/source.video.codedHeight!:undefined);
+  return {strategy:candidate.strategy,transforms:candidate.transforms,sourceVideoCodec:source.video.codec,sourceAudioCodec:source.audio!.codec,fullRange:!!source.video.fullRange,...(geometry?{geometry}:{}),...(legacyDimensions?{aspectFitEvidence:'legacy dimensions choose aspect-preserving scale; filter uses decoded SAR/DAR'}:{}),aspectFit:dar!==undefined&&Number.isFinite(dar)&&Math.abs(dar-16/9)>.01,
     deinterlace:source.video.scan==='interlaced'||source.video.scan===undefined&&(LEGACY_VIDEO_DECODERS as readonly string[]).includes(source.video.codec),resample:source.audio!.sampleRate!==r.audioRate,channelMix:source.audio!.channels!==r.audioChannels,
     reconcileAudioTimeline:candidate.transforms.some(t=>t.kind==='audio-timeline-reconciliation'),
     resize:candidate.transforms.some(x=>x.kind==='resize'),minimumTicks:minimumRemovalTicks(v.timing.constraint).minimumTicks,
