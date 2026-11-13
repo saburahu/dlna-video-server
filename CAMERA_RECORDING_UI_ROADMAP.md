@@ -64,4 +64,4 @@ REGZAの**「録画番組」**から、同じDLNAサーバーにあるテレビ�
 
 ## SDR MOV回転の実装状況
 
-右角display matrixと観測SAR/track寸法に基づく一度だけの回転・fit/padを既存1080 AVC TSへ接続した。実H.264/HEVCのPC検証と通常HTTPのSeek/終端監査は成功し、録画番組UIでの最初の実機確認を待つ。対象条件、旧キャッシュの限定ヘッダー追加、HDR/高fps等の保留は `MOV_DISPLAY_NORMALIZATION.md` を参照する。35素材すべての実機成功を意味しない。
+右角display matrixと観測SAR/track寸法に基づく一度だけの回転・fit/padを既存1080 AVC TSへ接続した。実H.264/HEVCのPC検証と通常HTTPのSeek/終端監査は成功し、代表H.264 SDR縦MOVは録画番組UIで再生・Seek成功のユーザー報告を得た。HEVC等の実機確認は別途必要。対象条件、旧キャッシュの限定ヘッダー追加、HDR/高fps等の保留は `MOV_DISPLAY_NORMALIZATION.md` を参照する。35素材すべての実機成功を意味しない。
