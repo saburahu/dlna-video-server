@@ -102,8 +102,10 @@ export class MediaIndex {
    WHERE availability='available' AND container='mov' AND probe_status='ready'
     AND CASE WHEN json_valid(metadata) THEN
      coalesce(json_extract(metadata,'$.movDisplayHeader.version'),0)<1
-     AND EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s, json_each(s.value,'$.side_data_list') d
+     AND (EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s, json_each(s.value,'$.side_data_list') d
       WHERE json_extract(s.value,'$.codec_type')='video' AND json_extract(d.value,'$.side_data_type')='Display Matrix')
+     OR EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s
+      WHERE json_extract(s.value,'$.codec_type')='video' AND json_extract(s.value,'$.color_transfer')='arib-std-b67'))
     ELSE 0 END`);
  }
  queueCadenceRefresh(){

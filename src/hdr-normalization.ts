@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import {displayGeometry} from './display-geometry.js';
+import {execute,ffmpeg} from './prepare-executor.js';
+
+export interface HdrNormalizationPlan {
+ version:'hlg1000-sdr100-mobius-v1';
+ input:{codec:'hevc';width:number;height:number;bitDepth:10;chroma:'420';transfer:'arib-std-b67';primaries:'bt2020';matrix:'bt2020nc';range:'tv'};
+ fitWidth:number;fitHeight:number;
+ referencePeakNits:1000;targetNits:100;
+ dolbyVision:'absent'|'profile8-ccid4-base-layer-only';
+ dynamicMetadataApplied:false;
+}
+/** Technical input scope, not a camera/container/name allowlist or receiver proof. */
+export function hdrNormalizationPlan(probe:any):HdrNormalizationPlan|undefined {
+ const videos=probe?.streams?.filter((s:any)=>s.codec_type==='video')??[],audio=probe?.streams?.filter((s:any)=>s.codec_type==='audio')??[],v=videos[0];
+ if(videos.length!==1||v.disposition?.attached_pic||v.codec_name!=='hevc'||v.profile!=='Main 10'||v.pix_fmt!=='yuv420p10le'||v.color_range!=='tv'||v.color_space!=='bt2020nc'||v.color_primaries!=='bt2020'||v.color_transfer!=='arib-std-b67')return;
+ if(!(v.field_order==='progressive'||!v.field_order&&probe.inputPictureStructure==='frame-sequence'))return;
+ if(![v.width,v.height].every(n=>Number.isSafeInteger(n)&&n>=2&&n%2===0)||v.width>4096||v.height>2160)return;
+ const rate=(s:any)=>{const m=/^(\d+)\/(\d+)$/.exec(String(s));return m&&Number(m[2])>0?Number(m[1])/Number(m[2]):NaN;};
+ if(!(rate(v.r_frame_rate)>0&&rate(v.r_frame_rate)<=30.001&&rate(v.avg_frame_rate)>0&&rate(v.avg_frame_rate)<=31))return;
+ // Unknown spatial/alternative audio tracks are retained as facts but not silently discarded.
+ if(audio.length!==1||audio[0].codec_name!=='aac'||audio[0].profile!=='LC'||audio[0].channels!==2||audio[0].channel_layout!=='stereo'||![44100,48000].includes(Number(audio[0].sample_rate)))return;
+ const dv=(v.side_data_list??[]).filter((s:any)=>/dovi/i.test(s.side_data_type??''));
+ if(dv.length>1||dv.length&&!(dv[0].side_data_type==='DOVI configuration record'&&dv[0].dv_profile===8&&dv[0].dv_bl_signal_compatibility_id===4&&dv[0].bl_present_flag===1&&dv[0].el_present_flag===0&&dv[0].rpu_present_flag===1))return;
+ const geometry=displayGeometry(v,probe.movDisplayHeader);if(geometry.issue||probe.movDisplayHeader?.issue)return;
+ const sar=/^(\d+):(\d+)$/.exec(v.sample_aspect_ratio??'');
+ const header=probe.movDisplayHeader;if(!geometry.plan&&header&&(header.width!==v.width||header.height!==v.height||!header.matrix||header.matrix.some((n:number,i:number)=>n!==[65536,0,0,0,65536,0,0,0,1073741824][i])))return;
+ if(sar&&header?.sar&&Math.abs(Number(sar[1])/Number(sar[2])-header.sar[0]/header.sar[1])>1e-4)return;
+ const dar=geometry.plan?.displayDar??(sar&&Number(sar[2])>0?v.width*Number(sar[1])/Number(sar[2])/v.height:header?.sar?v.width*header.sar[0]/header.sar[1]/v.height:undefined);
+ if(!dar||!Number.isFinite(dar)||dar<1/16||dar>16)return;
+ return {version:'hlg1000-sdr100-mobius-v1',input:{codec:'hevc',width:v.width,height:v.height,bitDepth:10,chroma:'420',transfer:'arib-std-b67',primaries:'bt2020',matrix:'bt2020nc',range:'tv'},fitWidth:dar>=16/9?1920:Math.max(2,Math.round(1080*dar/2)*2),fitHeight:dar>=16/9?Math.max(2,Math.round(1920/dar/2)*2):1080,referencePeakNits:1000,targetNits:100,dolbyVision:dv.length?'profile8-ccid4-base-layer-only':'absent',dynamicMetadataApplied:false};
+}
+/** HLG reference display 1000 nit -> linear BT.709 -> tone map -> dithered SDR. */
+export function hdrSpatialFilter(plan:HdrNormalizationPlan){
+ assert.equal(plan.version,'hlg1000-sdr100-mobius-v1');
+ return `zscale=rangein=limited:matrixin=bt2020nc:primariesin=bt2020:transferin=arib-std-b67:transfer=linear:primaries=bt709:matrix=gbr:range=full:npl=100:agamma=0:w=${plan.fitWidth}:h=${plan.fitHeight}:filter=lanczos,format=gbrpf32le,tonemap=tonemap=mobius:param=0.3:desat=0:peak=10,zscale=transfer=bt709:primaries=bt709:matrix=bt709:range=limited:npl=100:dither=error_diffusion,format=yuv420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,setsar=1,setfield=prog,sidedata=mode=delete`;
+}
+const filters=new Map<string,Promise<void>>();
+export function requireHdrFilters(){const tool=ffmpeg();let task=filters.get(tool);if(!task){task=execute(tool,['-hide_banner','-filters'],{windowsHide:true,timeout:5000,maxBuffer:1024*1024}).then(r=>{for(const name of ['zscale','tonemap','sidedata'])assert.ok(new RegExp('\\s'+name+'\\s').test(r.stdout),'HDR filter unavailable: '+name);});filters.set(tool,task);task.catch(()=>filters.delete(tool));}return task;}
+export class HdrDecodedAudit {
+ frames=0;colourFrames=0;
+ private colour:Record<string,string>={};
+ constructor(readonly plan:HdrNormalizationPlan){}
+ push(line:string){for(const record of line.split(/(?=\bn:\s*\d+\s+pts:)/)){const m=/^n:\s*\d+\s+pts:.*?\bfmt:(\S+).*?\bs:(\d+)x(\d+)/.exec(record);if(m){assert.equal(m[1],'yuv420p10le','HDR decoded pixel format changed');assert.equal(+m[2],this.plan.input.width);assert.equal(+m[3],this.plan.input.height);this.frames++;}}
+  // FFmpeg audio/video log writes can interleave inside a colour record.
+  // Assemble all four fields before checking; incomplete records still fail EOF.
+  const clean=line.replace(/n:\d+ pts:.*?plane_checksums:\s*\[[^\]]*\]/g,'');
+  for(const m of clean.matchAll(/color_(range|space|primaries|trc):([a-z0-9-]+)/g)){
+   assert.equal(this.colour[m[1]],undefined,'Duplicate or incomplete HDR colour record');this.colour[m[1]]=m[2];
+   if(Object.keys(this.colour).length===4){assert.deepEqual(this.colour,{range:'tv',space:'bt2020nc',primaries:'bt2020',trc:'arib-std-b67'},'HDR decoded colour changed or missing');this.colourFrames++;this.colour={};}
+  }
+ }
+ finish(){assert.ok(this.frames>0&&this.colourFrames===this.frames&&Object.keys(this.colour).length===0,'Incomplete HDR decoded colour evidence');}
+}

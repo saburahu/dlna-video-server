@@ -126,10 +126,10 @@ export function classifyDisplayCadence(frames: readonly {pts: number; progressiv
 export async function observeOpeningCadence(file: string, signal?: AbortSignal): Promise<DisplayCadenceEvidence> {
   try {
     const {stderr} = await execute(ffmpeg(), [
-      '-hide_banner', '-nostdin', '-xerror', '-threads', '1',
+      '-hide_banner', '-nostdin', '-xerror', '-threads', '4',
       '-probesize', '4194304', '-analyzeduration', '2000000', '-i', file,
       '-map', '0:v:0', '-an', '-sn', '-dn', '-filter_threads', '1',
-      '-vf', 'showinfo=checksum=0', '-fps_mode', 'passthrough', '-frames:v', '96', '-t', '4', '-f', 'null', '-',
+      '-vf', 'sidedata=mode=delete,showinfo=checksum=0', '-fps_mode', 'passthrough', '-frames:v', '96', '-t', '4', '-f', 'null', '-',
     ], {windowsHide: true, timeout: 3000, maxBuffer: 256 * 1024, signal});
     const timeBase = /config in time_base: (\d+\/\d+)/.exec(stderr);
     const secondsPerTick = headerFrameRate(timeBase?.[1]);

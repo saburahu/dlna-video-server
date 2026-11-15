@@ -1,3 +1,4 @@
+import {hdrSpatialFilter,type HdrNormalizationPlan} from './hdr-normalization.js';
 import {AAC_ORIGIN_FILTER} from './mp4-aac-origin.js';
 import type {DisplayGeometry} from './display-geometry.js';
 import {COMMON_AVC_CFR,COMPATIBLE_CONTAINER_CFR} from './compatible-container-cfr.js';
@@ -14,7 +15,7 @@ const require=createRequire(import.meta.url);
 const Packet=require('aribts/lib/packet') as new(b:Buffer)=>{decode():{PID:number;payload_unit_start_indicator:number;data_byte?:Buffer}};
 export interface JitStats {packets:number;audioFrames:number;videoPictures:number;pcrIntervals:number;maxPcrMs:number;ttsWraps:number;firstPcr?:number;lastPcr?:number;firstVideoPts?:number;lastVideoPts?:number;firstAudioPts?:number;lastAudioPts?:number;lastAudioFramePts?:number;minVideoDelta?:number;maxHeldBytes:number}
 export const newJitStats=():JitStats=>({packets:0,audioFrames:0,videoPictures:0,pcrIntervals:0,maxPcrMs:0,ttsWraps:0,maxHeldBytes:0});
-export interface JitSourceTransforms {geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
+export interface JitSourceTransforms {hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
 export function jitArguments(source:string,minimumTicks:number,seconds:number,seek?:JitSeekPlan,clock?:QuantizedTimingPolicy,encoderNominalRate?:string,transforms:JitSourceTransforms={}){
  assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0&&seconds>0&&Number.isFinite(seconds));
  // A fixed output grid enforces the removal interval itself. Thinning source
@@ -72,8 +73,9 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
   a.splice(a.indexOf('-f'),0,'-map_metadata','-1','-metadata:s:v:0','rotate=0');
  }
  if(transforms.fullRange){a[a.indexOf('-vf')+1]=a[a.indexOf('-vf')+1].replace('flags=lanczos','flags=lanczos:in_range=pc:out_range=tv');a.splice(a.indexOf('-f'),0,'-color_range','tv');}
+ if(transforms.hdrNormalization){const vf=a.indexOf('-vf')+1,at=a[vf].indexOf('scale=');assert.ok(fixedGrid&&at>=0&&!transforms.fullRange&&!transforms.deinterlace,'HDR requires the common progressive AVC contract');a[vf]=a[vf].slice(0,at)+hdrSpatialFilter(transforms.hdrNormalization);a.splice(a.indexOf('-f'),0,'-map_metadata','-1','-map_chapters','-1','-color_range','tv','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709');}
  const deinterlace=transforms.deinterlace?'bwdif=mode=send_frame:parity=auto:deint=all,':'';
- const audit='showinfo=checksum=0,';
+ const audit=(transforms.hdrNormalization?'sidedata=mode=delete,':'')+'showinfo=checksum=0,';
  a[a.indexOf('-vf')+1]=(transforms.receiverCfr===COMMON_AVC_CFR?deinterlace+audit:audit+deinterlace)+a[a.indexOf('-vf')+1];
  if(transforms.receiverCfr){
    assert.ok(['receiver-cfr-30000-1001-v1','receiver-wmv3-cfr-30000-1001-trial-v1','receiver-h264-avi-cfr-30000-1001-trial-v1',COMPATIBLE_CONTAINER_CFR,COMMON_AVC_CFR].includes(transforms.receiverCfr));
@@ -83,8 +85,8 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
   if(fixedGrid){
    // Keep the decoded-PTS audit and seek gates before sampling. Bound spatial
    // work by the output rate, including a later dense section of a low-fps input.
-   const vf=a.indexOf('-vf')+1;assert.ok(a[vf].includes('scale='),'CFR spatial stage');
-   a[vf]=a[vf].replace('scale=',fps+',scale=')+`,trim=end=${seconds}`;
+   const vf=a.indexOf('-vf')+1,spatial=transforms.hdrNormalization?'zscale=':'scale=';assert.ok(a[vf].includes(spatial),'CFR spatial stage');
+   a[vf]=a[vf].replace(spatial,fps+','+spatial)+`,trim=end=${seconds}`;
   }else a[a.indexOf('-vf')+1]+=','+fps+`,trim=end=${seconds}`;
  }
  return a;

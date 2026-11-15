@@ -1,6 +1,7 @@
 import {inspectMovDisplayHeader} from './mov-display-header.js';
 import {audioCopyPlan,audioCopyRequest,AUDIO_COPY_PROFILE,AUDIO_COPY_PROTOCOL,type AudioCopyPlan} from './audio-copy-plan.js';
 import {createAudioCopyRuntime} from './audio-copy-runtime.js';
+import {hdrNormalizationPlan} from './hdr-normalization.js';
 import {inputFacts,movInputIssue,movGeometryPlan} from './input-facts.js';
 import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
@@ -90,7 +91,7 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
     probe.inputPictureStructure=hevcFrameSequence(result.stderr);
     probe.inputPictureStructureEvidence={status:'stream-header',reference:'HEVC SPS field_seq_flag / frame_field_info_present_flag; no decode',scope:'coded picture structure; source scan remains unknown'};headerProbe=true;
   }
-  if(/\.mov$/i.test(fingerprint.path)&&probe.streams?.some((s:any)=>s.codec_type==='video'&&s.side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix'))&&probe.movDisplayHeader?.version!==1){probe.movDisplayHeader=await inspectMovDisplayHeader(fingerprint,signal);headerProbe=true;}
+  if(/\.mov$/i.test(fingerprint.path)&&probe.streams?.some((s:any)=>s.codec_type==='video'&&(s.color_transfer==='arib-std-b67'||s.side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix')))&&probe.movDisplayHeader?.version!==1){probe.movDisplayHeader=await inspectMovDisplayHeader(fingerprint,signal);headerProbe=true;}
   if(mp4AacOriginCandidate(probe)){
     const binaries=[ffmpeg(),ffprobe()];
     const versions=await Promise.all(binaries.map(async file=>{
@@ -215,7 +216,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     if(entry.sourceStale||!cap||snapshotHash(cap.sink)!==cap.sinkHash||!profile)return;
     const mpeg2Trial=mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic');
     if(isMpeg2JitTarget(profile))trace('MPEG2_TRIAL_SELECTION',{sourceId:entry.objectId,deviceId:cap.deviceId,...mpeg2Trial,legacyGlobalFlagIgnored:p.mpeg2InputTrial===true});
-    const inputIssue=movInputIssue(entry.filename,entry.lightweightProbe);if(inputIssue){trace('CATALOG_INPUT_UNSUPPORTED',{sourceId:entry.objectId,reason:inputIssue});return;}
+    const inputIssue=movInputIssue(entry.filename,entry.lightweightProbe,isMpeg2JitTarget(profile)?undefined:hdrNormalizationPlan(entry.lightweightProbe));if(inputIssue){trace('CATALOG_INPUT_UNSUPPORTED',{sourceId:entry.objectId,reason:inputIssue});return;}
     if(isMpeg2JitTarget(profile)){const input=mpeg2InputEligibility(entry.lightweightProbe);if(mpeg2UnprocessableInput(entry.lightweightProbe)||(mpeg2Trial.wmaProInput||mpeg2Trial.dualAudio)&&!input.eligible){trace('MPEG2_INPUT_REJECTED',{sourceId:entry.objectId,reason:input.reason});return;}}
     if(scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,entry.lightweightProbe)&&!p._admission?.binding)return;
     const trial=matchingJitTrial(p.clientTrials,cap,profile);
@@ -370,9 +371,10 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
             return;
           }
         }
-        const actualInputIssue=movInputIssue(entry.filename,playbackProbe);
+        const hdr=mpeg2Target?undefined:hdrNormalizationPlan(playbackProbe);
+        const actualInputIssue=movInputIssue(entry.filename,playbackProbe,hdr);
         if(actualInputIssue){stage('INPUT_FACTS_REJECTED',{reason:actualInputIssue});res.writeHead(422,{'Content-Length':0});res.end();return;}
-        const geometry=movGeometryPlan(entry.filename,playbackProbe);if(geometry&&(mpeg2Target||resolvedDisplayCadence(playbackProbe)!=='low')){stage('INPUT_FACTS_REJECTED',{reason:'mov-oriented-cadence-or-output-unverified',cadence:resolvedDisplayCadence(playbackProbe)});res.writeHead(displayCadence?.failure?503:422,{'Content-Length':0});res.end();return;}
+        const geometry=movGeometryPlan(entry.filename,playbackProbe,hdr);if((geometry||hdr)&&(mpeg2Target||resolvedDisplayCadence(playbackProbe)!=='low')){stage('INPUT_FACTS_REJECTED',{reason:'mov-oriented-cadence-or-output-unverified',cadence:resolvedDisplayCadence(playbackProbe)});res.writeHead(displayCadence?.failure?503:422,{'Content-Length':0});res.end();return;}
         stage('SOURCE_METADATA', { cacheHit: inspected.cacheHit }); stage('CACHE_LOOKUP', { metadata: inspected.cacheHit, cadence: 'incremental at start; fingerprint/policy checkpoint cache on seek' });
         assert.ok(Math.abs(Number(inspected.probe.format.duration) - resource(entry,remote,p)!.durationSeconds) < .001, 'Duration differs from catalog metadata');
         const devices = await deps.devices();check();

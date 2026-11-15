@@ -1,0 +1,33 @@
+# HLG撮影動画のSDR正規化
+
+## 採用範囲
+
+入力事実を保持したまま、HEVC Main10・4:2:0・limited・BT.2020 NCL・HLGのprogressive映像を、既存の1080 AVC＋AAC TS共通出力へ接続する。初期範囲は公称30p以下かつ限定復号でlow cadenceが確認できるもの。平均fpsだけでは許可しない。実行中も既存のPTS・走査・音声時計監査を維持する。
+
+Dolby Visionはprofile 8、compatibility ID 4、BLあり／ELなしのHLG互換ベースレイヤーのみ扱う。RPU動的メタデータは適用しない。未知のDV、PQ、未知色、4:2:2、高fpsを同時に許可しない。初期HDR経路は単一AAC LC stereoに限定し、未知の補助音声は黙って破棄せず保留する。既存の独立2音声経路は変更しない。
+
+## 画素処理
+
+`hlg1000-sdr100-mobius-v1`は、1000nitのHLG基準ディスプレイと100nitのSDRを設計基準にする。これは素材の実測ピーク値ではない。
+
+1. 既存の表示行列検証と明示回転を一度だけ適用する。
+2. PTS監査後、共通29.97p格子で画像を選択する。
+3. zscaleの`agamma=0`でHLG逆変換と輝度依存OOTFを適用し、線形BT.709へ色域変換・fit縮小する。
+4. float RGB上でMobius（transition 0.3、peak 10）を適用する。中立色を変えないようdesatは0とする。広色域の強い色はSDR範囲へのクリップがあり得る。
+5. BT.709 limitedへ変換し、error-diffusionで8bit化する。fit/pad・SAR・出力色タグを整合させ、不要な入力side dataを除去する。
+
+中立グレーと色付きパッチについて、独立したHLG式・BT.2020 NCL式・BT.709行列の計算と比較する。タグの付替えだけではない。FFmpegの既定approximate gammaは色付き画素の基準計算と差があるため使わない。
+
+## 配信とキャッシュ
+
+既存のAVC TS PN、AAC48k、GOP/VBV、PCR、32bit TTS、TimeSeek、ペーシング、64ms音声終端監査を維持する。HDRのMPEG-2出力とHDR無変換Directを新たに広告しない。入力factsの10bit/HDRをSDRと書き換えず、実行計画に色変換を明記する。
+
+MOVの表示寸法が不足する場合だけbounded moov probeを追加する。旧キャッシュは該当HLG／回転MOVだけ追加probe対象とし、ID・source key・保存cadenceを全件無効化しない。限定観測は96画像・最大4秒・3秒プロセス期限を維持する。復号は4 threads、showinfo前に巨大なside dataを取り除き、ログ容量を制限する。
+
+FFmpegの音声・映像ログは行途中で交錯し得る。監査は映像レコードと4つの色フィールドを組み立ててから照合し、欠落・不一致はEOF時にも拒否する。
+
+## 検証の区別と制約
+
+合成パッチの色計算、実素材の独立復号、通常HTTP完走はPC証拠であり、テレビでの輝度・肌色・ハイライトの成功を保証しない。実機画面の結果は人の確認後に追記する。4K Main10の長尺・多重JIT性能保証は行わない。JIT同時実行上限は変更しない。
+
+fpsの厳密化・60p PN探索は別課題として保存する。今回の主目的は既存の録画番組UIで再生できる入力を増やすこととし、通常広告へ未確認30p／60p契約を追加しない。

@@ -14,11 +14,11 @@ test('old MOV cache queues only missing display headers without invalidating sou
  const {promises:fs}=await import('node:fs'),path=await import('node:path'),os=await import('node:os');
  const {openMediaIndex}=await import('../src/media-catalog-index.js');
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'mov-header-refresh-')),media=path.join(root,'media'),cache=path.join(root,'cache');await fs.mkdir(media);await fs.mkdir(cache);
- for(const name of ['old.mov','ready.mov','untouched.mp4'])await fs.writeFile(path.join(media,name),'synthetic header fixture');
+ for(const name of ['old.mov','hdr.mov','ready.mov','untouched.mp4'])await fs.writeFile(path.join(media,name),'synthetic header fixture');
  const db=await openMediaIndex(cache);t.after(async()=>{db.close();await fs.rm(root,{recursive:true,force:true});});await db.scan([media],cache);
  const cadence={version:1,cadence:'low',frames:96,spanSeconds:3.2},before=[];
- for(const name of ['old.mov','ready.mov','untouched.mp4']){const r=db.find(path.join(media,name))!;const p:any={colorMetadataVersion:2,displayCadence:cadence,streams:[video()],format:{format_name:'mov,mp4',duration:'60'}};if(name==='ready.mov')p.movDisplayHeader=parseMovDisplayHeader(moov());db.setMetadata(r.objectId,r,p,60);before.push(db.find(r.path)!);}
+ for(const name of ['old.mov','hdr.mov','ready.mov','untouched.mp4']){const r=db.find(path.join(media,name))!;const p:any={colorMetadataVersion:2,displayCadence:cadence,streams:[video()],format:{format_name:'mov,mp4',duration:'60'}};if(name==='hdr.mov'){p.streams[0].side_data_list=[];p.streams[0].color_transfer='arib-std-b67';}if(name==='ready.mov')p.movDisplayHeader=parseMovDisplayHeader(moov());db.setMetadata(r.objectId,r,p,60);before.push(db.find(r.path)!);}
  db.queueMovDisplayHeaders();
- for(const old of before){const current=db.get(old.objectId)!;assert.equal(current.analysisKey,old.analysisKey);assert.deepEqual((current.metadata as any).displayCadence,cadence);assert.equal(current.probeStatus,old.filename==='old.mov'?'pending':'ready');}
- const old=db.find(path.join(media,'old.mov'))!;db.setMetadata(old.objectId,old,{...(old.metadata as any),movDisplayHeader:parseMovDisplayHeader(moov())},60);db.queueMovDisplayHeaders();assert.equal(db.probeQueue(),0);
+ for(const old of before){const current=db.get(old.objectId)!;assert.equal(current.analysisKey,old.analysisKey);assert.deepEqual((current.metadata as any).displayCadence,cadence);assert.equal(current.probeStatus,['old.mov','hdr.mov'].includes(old.filename)?'pending':'ready');}
+ for(const name of ['old.mov','hdr.mov']){const old=db.find(path.join(media,name))!;db.setMetadata(old.objectId,old,{...(old.metadata as any),movDisplayHeader:parseMovDisplayHeader(moov())},60);}db.queueMovDisplayHeaders();assert.equal(db.probeQueue(),0);
 });

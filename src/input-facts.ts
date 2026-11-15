@@ -1,3 +1,4 @@
+import {hdrNormalizationPlan,type HdrNormalizationPlan} from './hdr-normalization.js';
 import {displayGeometry} from './display-geometry.js';
 /** Observed header facts, never a playback/receiver certificate. Additive cache v1. */
 export const INPUT_FACTS_VERSION=1;
@@ -21,29 +22,30 @@ export function inputFacts(probe:any){
    ...(s.side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix')||s.tags.rotate&&Number(s.tags.rotate)!==0?['orientation']:[])])};
 }
 /** MOV uses the existing full-transcode executor only; no new copy/remux admission. */
-export function movInputIssue(filename:string,probe:any):string|undefined {
+export function movInputIssue(filename:string,probe:any,hdr?:HdrNormalizationPlan):string|undefined {
  if(!/\.mov$/i.test(filename))return;
  const f=probe?.inputFacts;if(f?.version!==INPUT_FACTS_VERSION)return 'mov-input-facts-required';
+ if(hdr&&JSON.stringify(hdr)!==JSON.stringify(hdrNormalizationPlan(probe)))return 'mov-hdr-plan-mismatch';
  const geometry=displayGeometry(probe.streams?.find((s:any)=>s.codec_type==='video'),probe.movDisplayHeader);
- const pending=f.normalizationRequired?.filter((s:string)=>s!=='orientation'||!geometry.plan);
+ const pending=f.normalizationRequired?.filter((s:string)=>!(hdr&&['bit-depth','hdr-color'].includes(s))&&(s!=='orientation'||!geometry.plan));
  if(pending?.length)return 'mov-normalization-unverified:'+pending.join(',');
  if(geometry.issue)return 'mov-display-geometry-unverified:'+geometry.issue;
  const v=f.streams.filter((s:any)=>s.role==='video-candidate'),a=f.streams.filter((s:any)=>s.role==='audio-candidate');
  if(v.length!==1||!a.length)return 'mov-primary-stream-layout-unverified';
- if(v[0].bitDepth!==8||v[0].chroma!=='420')return 'mov-pixel-format-unverified';
+ if(v[0].bitDepth!==(hdr?10:8)||v[0].chroma!=='420')return 'mov-pixel-format-unverified';
  if(geometry.plan){
   if(!['h264','hevc'].includes(v[0].codec_name)||!(v[0].field_order==='progressive'||v[0].codec_name==='hevc'&&!v[0].field_order&&probe.inputPictureStructure==='frame-sequence'))return 'mov-oriented-decoder-scan-unverified';
-  if(v[0].color_range!=='tv'||v[0].color_space!=='bt709'||v[0].color_primaries!=='bt709'||v[0].color_transfer!=='bt709')return 'mov-oriented-sdr-color-unverified';
+  if(!hdr&&(v[0].color_range!=='tv'||v[0].color_space!=='bt709'||v[0].color_primaries!=='bt709'||v[0].color_transfer!=='bt709'))return 'mov-oriented-sdr-color-unverified';
   const rate=(s:unknown)=>{const m=/^(\d+)\/(\d+)$/.exec(String(s));return m&&Number(m[1])>0&&Number(m[2])>0?Number(m[1])/Number(m[2]):undefined;};
   const nominal=rate(v[0].r_frame_rate),average=rate(v[0].avg_frame_rate);if(!nominal||!average||nominal>30.001||average>31)return 'mov-oriented-temporal-rate-unverified';
  }
  if(v[0].side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix'&&d.rotation===undefined))return 'mov-display-matrix-unverified';
  if([v[0].color_space,v[0].color_primaries,v[0].color_transfer].includes('smpte240m'))return 'mov-sdr-color-normalization-unverified';
- if(!['bt709','smpte170m','bt470bg','smpte240m','iec61966-2-4'].includes(v[0].color_transfer))return 'mov-color-transfer-unverified';
+ if(!hdr&&!['bt709','smpte170m','bt470bg','smpte240m','iec61966-2-4'].includes(v[0].color_transfer))return 'mov-color-transfer-unverified';
 }
 /** Same plan at admission and runtime; missing/unsafe MOV facts cannot enable geometry filters. */
-export function movGeometryPlan(filename:string,probe:any){
+export function movGeometryPlan(filename:string,probe:any,hdr?:HdrNormalizationPlan){
  if(!/\.mov$/i.test(filename))return;
- const issue=movInputIssue(filename,probe);if(issue)throw Error(issue);
+ const issue=movInputIssue(filename,probe,hdr);if(issue)throw Error(issue);
  return displayGeometry(probe.streams?.find((s:any)=>s.codec_type==='video'),probe.movDisplayHeader).plan;
 }

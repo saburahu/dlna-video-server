@@ -1,3 +1,4 @@
+import type {HdrNormalizationPlan} from './hdr-normalization.js';
 import assert from 'node:assert/strict';
 import {execute,ffmpeg} from './prepare-executor.js';
 import type {ExecutionCapabilities,MediaCharacteristics} from './playback-decision.js';
@@ -23,9 +24,10 @@ export function jitSourceCapabilities(base:ExecutionCapabilities,probe:any):Exec
  const extra=(probe.executionDecoders??[]).filter((c:unknown):c is string=>typeof c==='string'&&allowed.has(c));
  return {...base,decoders:[...base.decoders,...extra.filter((c:string)=>!base.decoders.some(d=>d.codec===c)).map((codec:string)=>({codec,available:true}))]};
 }
-export function assertJitSource(source:MediaCharacteristics){
+export function assertJitSource(source:MediaCharacteristics,hdr?:HdrNormalizationPlan){
  assert.ok(!source.protection,'Encrypted/protected source unsupported');
  assert.ok((JIT_VIDEO_DECODERS as readonly string[]).includes(source.video.codec),'Unsupported source video decoder');
- assert.ok(source.video.bitDepth===8&&source.video.chroma==='420'&&(['progressive','interlaced'].includes(source.video.scan??'')||(source.video.codec==='hevc'||(LEGACY_VIDEO_DECODERS as readonly string[]).includes(source.video.codec))&&source.video.scan===undefined),'Unsupported source pixel/scan format');
+ if(hdr)assert.ok(hdr.version==='hlg1000-sdr100-mobius-v1'&&source.video.codec==='hevc'&&source.video.bitDepth===10&&source.video.scan!=='interlaced'&&source.video.codedWidth===hdr.input.width&&Math.abs(source.video.codedHeight!-hdr.input.height)<=16,'HDR source/plan mismatch');
+ assert.ok(source.video.bitDepth===(hdr?10:8)&&source.video.chroma==='420'&&(['progressive','interlaced'].includes(source.video.scan??'')||(source.video.codec==='hevc'||(LEGACY_VIDEO_DECODERS as readonly string[]).includes(source.video.codec))&&source.video.scan===undefined),'Unsupported source pixel/scan format');
  const a=source.audio;assert.ok(a&&(JIT_AUDIO_DECODERS as readonly string[]).includes(a.codec)&&[1,2,6].includes(a.channels!)&&[8000,11025,12000,16000,22050,24000,32000,44100,48000,96000].includes(a.sampleRate!),'Unsupported/missing source audio or layout/rate');
 }
