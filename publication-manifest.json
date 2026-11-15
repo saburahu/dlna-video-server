@@ -465,7 +465,8 @@
     "src/display-geometry.ts",
     "src/mov-display-header.ts",
     "test/display-geometry.test.ts",
-    "MOV_DISPLAY_NORMALIZATION.md"
+    "MOV_DISPLAY_NORMALIZATION.md",
+    "CAMERA_FPS_PRESERVATION.md"
   ],
   "reviewedReceiverModelDocs": {
     "README.md": {
