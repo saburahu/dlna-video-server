@@ -1,5 +1,7 @@
 # HLG撮影動画のSDR正規化
 
+> 色品質の採用保留：実機で肌色の違和感が報告された。v1の配信・復号成功を色品質の合格と扱わない。出力transferは同梱zscaleの実測でBT.1886相当を確認しており、追加gammaで補正しない。白レベル・中間調・perceptual gamut mappingと独立参照を揃えて再評価するまで、HDR対応範囲を拡大しない。
+
 ## 採用範囲
 
 入力事実を保持したまま、HEVC Main10・4:2:0・limited・BT.2020 NCL・HLGのprogressive映像を、既存の1080 AVC＋AAC TS共通出力へ接続する。初期範囲は公称30p以下かつ限定復号でlow cadenceが確認できるもの。平均fpsだけでは許可しない。実行中も既存のPTS・走査・音声時計監査を維持する。
