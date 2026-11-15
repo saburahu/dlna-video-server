@@ -21,7 +21,7 @@ export function compatibleContainerCfrInput(p:any):'wmv3-matroska-sd-24'|'h264-m
 }
 
 
-export const COMMON_AVC_CFR='common-avc-30000-1001-v1' as const;
+export const COMMON_AVC_CFR='common-avc-30000-1001-grid-v2' as const;
 
 /** Select a fixed AVC grid from the source-versioned catalog snapshot. */
 export function commonAvcCadence(probe:any,avc:boolean):typeof COMMON_AVC_CFR|undefined {

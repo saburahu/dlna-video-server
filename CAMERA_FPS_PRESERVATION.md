@@ -38,3 +38,13 @@
 - [GUPnP AVC定義](https://raw.githubusercontent.com/GNOME/gupnp-dlna/master/data/avc.xml)は別プロファイルの実装資料でありJP数値条件の規範ではない。
 
 この文書は設計方針を記録する。通常配信のfps、入力ゲート、DLNA広告の実装を変更していない。
+
+## 共通29.97pの二重間引き改善
+
+共通AVC出力方式 common-avc-30000-1001-grid-v2 は、元の全復号PTSを既存監査へ渡した後、fpsフィルターで一度だけ30000/1001格子へサンプリングする。最小出力間隔3003tickが対象のminimumTicks以上であることを確認し、拡大縮小を出力密度内に抑える。先頭/終端のfps丸め、trim、AAC、GOP/VBV、JP/PCR/TTS、HTTP契約は維持する。
+
+Seekは既存のkeyframe pre-roll、firstVideoTicksによる開始境界、audio trim、receiverCfrFirstTickの3003tick格子を保持する。チェックポイントのgreedyは既存の索引/開始位置決定に残り、画像の継続送出へ二重適用しない。入力の逆行・重複・大きな不連続・走査方式などの監査、入力適格性は緩和しない。
+
+元PTSを保持するVFR/MBPS制限用のgreedyと、旧個別検証用CFRレシピは維持する。DBRのMPEG-2 A/Bも変更しない。現代のカタログURLは従来どおりソース版・音声・受信機・共通輸送契約に結び付き、共通CFRの実行時方式/セッションキーはgrid-v2として区別する。
+
+これは正確な30/1や60pへの適格性拡大ではない。それらのPC試作と規範照合は独立保持し、未確認のfps/PNを通常広告へ追加しない。過去の実機成功は従来サンプリングでの結果であり、grid-v2の実機結果とは別に記録する。

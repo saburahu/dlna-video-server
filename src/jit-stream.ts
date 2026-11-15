@@ -17,14 +17,20 @@ export const newJitStats=():JitStats=>({packets:0,audioFrames:0,videoPictures:0,
 export interface JitSourceTransforms {geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
 export function jitArguments(source:string,minimumTicks:number,seconds:number,seek?:JitSeekPlan,clock?:QuantizedTimingPolicy,encoderNominalRate?:string,transforms:JitSourceTransforms={}){
  assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0&&seconds>0&&Number.isFinite(seconds));
+ // A fixed output grid enforces the removal interval itself. Thinning source
+ // pictures first would discard useful images that fps can place on that grid.
+ const fixedGrid=transforms.receiverCfr===COMMON_AVC_CFR;
+ if(fixedGrid)assert.ok(!clock&&minimumTicks<=3003,'CFR grid must satisfy the target removal interval');
  const a=negativeControlVideoArguments(source,'pipe:1',1,seconds);a.splice(a.indexOf('-frames:v'),2);a.splice(a.indexOf('-an'),1);
- a[a.indexOf('-vf')+1]=`select='isnan(prev_selected_t)+gte(round(t*90000)-round(prev_selected_t*90000),${minimumTicks})',`+a[a.indexOf('-vf')+1];
+ if(!fixedGrid)a[a.indexOf('-vf')+1]=`select='isnan(prev_selected_t)+gte(round(t*90000)-round(prev_selected_t*90000),${minimumTicks})',`+a[a.indexOf('-vf')+1];
  a[a.indexOf('-mpegts_copyts')+1]='0';a[a.indexOf('-muxdelay')+1]=String(ENCODE_RECIPE.muxdelay);
  a.splice(a.indexOf('-f'),0,'-map','0:a:0','-c:a','aac','-profile:a','mpeg2_aac_low','-aac_pns','0','-ar','48000','-ac','2','-b:a','192k','-streamid','0:256','-streamid','1:257','-muxrate',String(ENCODE_RECIPE.muxrate),'-output_ts_offset',String(ENCODE_RECIPE.commonShiftTicks/90000-2*ENCODE_RECIPE.muxdelay),'-flush_packets','1');
  if(seek){
   if(!seek.decodeFromStart)a.splice(a.indexOf('-i'),0,'-ss',String(Math.max(0,seek.anchor.pts/90000-.001)));
   const seed=seek.anchor.lastRetainedTimestamp,original=a[a.indexOf('-vf')+1];
-  a[a.indexOf('-vf')+1]=`select='gte(round(t*90000),${seek.anchor.pts})*if(isnan(prev_selected_t),${seed===undefined?'1':`gte(round(t*90000)-${seed},${minimumTicks})`},gte(round(t*90000)-round(prev_selected_t*90000),${minimumTicks}))',select='gte(round(t*90000),${seek.firstVideoTicks})',`+original.slice(original.indexOf("',")+2);
+  a[a.indexOf('-vf')+1]=fixedGrid
+   ? `select='gte(round(t*90000),${seek.anchor.pts})',select='gte(round(t*90000),${seek.firstVideoTicks})',`+original
+   : `select='gte(round(t*90000),${seek.anchor.pts})*if(isnan(prev_selected_t),${seed===undefined?'1':`gte(round(t*90000)-${seed},${minimumTicks})`},gte(round(t*90000)-round(prev_selected_t*90000),${minimumTicks}))',select='gte(round(t*90000),${seek.firstVideoTicks})',`+original.slice(original.indexOf("',")+2);
   a.splice(a.indexOf('-f'),0,'-af',`atrim=start=${seek.audioTrimTicks/90000}`);
   a[a.indexOf('-force_key_frames')+1]='expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+2.002))';
  }
@@ -73,7 +79,13 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
    assert.ok(['receiver-cfr-30000-1001-v1','receiver-wmv3-cfr-30000-1001-trial-v1','receiver-h264-avi-cfr-30000-1001-trial-v1',COMPATIBLE_CONTAINER_CFR,COMMON_AVC_CFR].includes(transforms.receiverCfr));
   assert.ok(!clock,'Receiver CFR and source clock reconstruction are distinct policies');
   const start=receiverCfrFirstTick(seek?.firstVideoTicks??0)/90000;
-  a[a.indexOf('-vf')+1]+=(seek?`,fps=30000/1001:round=near:start_time=${start}`:',fps=30000/1001:round=near')+`,trim=end=${seconds}`;
+  const fps=seek?`fps=30000/1001:round=near:start_time=${start}`:'fps=30000/1001:round=near';
+  if(fixedGrid){
+   // Keep the decoded-PTS audit and seek gates before sampling. Bound spatial
+   // work by the output rate, including a later dense section of a low-fps input.
+   const vf=a.indexOf('-vf')+1;assert.ok(a[vf].includes('scale='),'CFR spatial stage');
+   a[vf]=a[vf].replace('scale=',fps+',scale=')+`,trim=end=${seconds}`;
+  }else a[a.indexOf('-vf')+1]+=','+fps+`,trim=end=${seconds}`;
  }
  return a;
 }

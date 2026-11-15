@@ -78,3 +78,7 @@
 ### SDR MOVの幾何正規化
 
 MOV_DISPLAY_NORMALIZATION.mdを参照。実matrixの直交回転と明示track寸法/SARを照合し、FFmpeg自動回転を止めて一度だけ回転・fit/padする。HDR/未知色/反射/不明geometryを許可しない。幾何の確認と低fpsの限定PTS証拠、音声時計、受信機契約は別判定で維持する。回転の新規接続は既存1080 AVC TSだけとし、録画TSとMPEG-2の未検証回転を混同しない。実機受け入れは必ず「録画番組」で行う。
+
+### 共通AVCの固定格子サンプリング
+
+共通29.97pはgrid-v2を用い、元PTS監査→Seek開始境界→fpsによる一度の時間サンプリング→拡大縮小とする。固定格子がMBPS最小間隔を満たすことを確認し、CFR前のgreedyによる二重間引きをしない。元PTS/VFRの選択器と旧実験レシピ、MPEG-2 A/Bは保持する。Seekの索引/pre-roll/firstVideoTicksと音声・64ms監査を緩和しない。30/1・60pの通常適格性は未拡張。CAMERA_FPS_PRESERVATION.md参照。

@@ -76,12 +76,17 @@ test('common AVC output cadence uses scan/rate rather than container, audio or a
  assert.equal(commonAvcCadence(p,true),undefined);
 });
 
-test('common CFR matches the existing encoder recipe and audio for a frame-preserving legacy source',()=>{
+test('common CFR samples once after the input audit and keeps the encoder, audio and mux recipe',()=>{
  const transforms={deinterlace:true,aspectFit:true,resample:true};
  const old=jitArguments('synthetic.avi',2989,2,undefined,undefined,undefined,{...transforms,receiverCfr:'receiver-cfr-30000-1001-v1'});
  const current=jitArguments('synthetic.avi',2989,2,undefined,undefined,undefined,{...transforms,receiverCfr:COMMON_AVC_CFR});
  const vf=current.indexOf('-vf')+1;
  assert.ok(current[vf].startsWith('bwdif=mode=send_frame:parity=auto:deint=all,showinfo=checksum=0,'));
- current[vf]=current[vf].replace('bwdif=mode=send_frame:parity=auto:deint=all,showinfo=checksum=0,','showinfo=checksum=0,bwdif=mode=send_frame:parity=auto:deint=all,');
+ assert.ok(!current[vf].includes('prev_selected_t'));
+ assert.ok(current[vf].indexOf('showinfo')<current[vf].indexOf('fps='));
+ assert.ok(current[vf].indexOf('fps=')<current[vf].indexOf('scale='));
+ assert.equal(current[vf].split('fps=').length,2);
+ assert.ok(old[vf].includes('prev_selected_t'));
+ current[vf]=old[vf];
  assert.deepEqual(current,old);
 });
