@@ -21,7 +21,7 @@ test('decoded HDR changes and missing colour evidence fail closed',()=>{
  assert.throws(()=>audit.push('color_range:tv color_space:bt709 color_primaries:bt709 color_trc:bt709'),/colour|Incomplete/);
  assert.throws(()=>new HdrDecodedAudit(plan).finish(),/Incomplete/);
  const mixed=new HdrDecodedAudit(plan);mixed.push('[ashowinfo] n:119 pts:132546 pts_time:2.7 fmt:fltp channels:2 rate:48000 n: 47 pts: 1176 pts_time:1.96 fmt:yuv420p10le sar:0/1 s:1920x1080 i:P');mixed.push('color_range:tv color_space:bt2020nc color_primaries:bt2020 color_trc:arib-std-b67');mixed.finish();assert.equal(mixed.frames,1);
- const split=new HdrDecodedAudit(plan);split.push('n: 0 pts: 0 fmt:yuv420p10le sar:1/1 s:1920x1080');split.push('color_range:tv color_space:bt2020ncn:330 pts:367718 pts_time:7 fmt:fltp channels:2 chlayout:stereo rate:48000 nb_samples:1114 checksum:A plane_checksums: [ B C ]');split.push('color_primaries:bt2020 color_trc:arib-std-b67');split.finish();
+ const split=new HdrDecodedAudit(plan);split.push('n: 0 pts: 0 fmt:yuv420p10le sar:1/1 s:1920x1080');split.push('color_range:tv color_space:bt2020ncn:330 pts:367718 pts_time:7 fmt:fltp channels:2 chlayout:stereo rate:48000 nb_samples:1114 checksum:A plane_checksums: [ B C ]');split.push('color_primaries:bt2020 color_trc:arib-std-b67');split.finish();const checksum=new HdrDecodedAudit(plan);checksum.push('n: 0 pts: 0 fmt:yuv420p10le sar:1/1 s:1920x1080');checksum.push('color_range:tv color_space:bt2020ncplane_checksums: [ ABC DEF ]');checksum.push('color_primaries:bt2020 color_trc:arib-std-b67');checksum.finish();
 });
 
 import {promises as fs} from 'node:fs';import path from 'node:path';import os from 'node:os';import {execute,ffmpeg} from '../src/prepare-executor.js';

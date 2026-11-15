@@ -44,7 +44,7 @@ export class HdrDecodedAudit {
  push(line:string){for(const record of line.split(/(?=\bn:\s*\d+\s+pts:)/)){const m=/^n:\s*\d+\s+pts:.*?\bfmt:(\S+).*?\bs:(\d+)x(\d+)/.exec(record);if(m){assert.equal(m[1],'yuv420p10le','HDR decoded pixel format changed');assert.equal(+m[2],this.plan.input.width);assert.equal(+m[3],this.plan.input.height);this.frames++;}}
   // FFmpeg audio/video log writes can interleave inside a colour record.
   // Assemble all four fields before checking; incomplete records still fail EOF.
-  const clean=line.replace(/n:\d+ pts:.*?plane_checksums:\s*\[[^\]]*\]/g,'');
+  const clean=line.replace(/n:\d+ pts:.*?plane_checksums:\s*\[[^\]]*\]/g,'').replace(/plane_checksums:\s*\[[^\]]*\]/g,'').replace(/checksum:[0-9A-F]+/gi,'');
   for(const m of clean.matchAll(/color_(range|space|primaries|trc):([a-z0-9-]+)/g)){
    assert.equal(this.colour[m[1]],undefined,'Duplicate or incomplete HDR colour record');this.colour[m[1]]=m[2];
    if(Object.keys(this.colour).length===4){assert.deepEqual(this.colour,{range:'tv',space:'bt2020nc',primaries:'bt2020',trc:'arib-std-b67'},'HDR decoded colour changed or missing');this.colourFrames++;this.colour={};}

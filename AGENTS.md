@@ -1,6 +1,6 @@
 # DLNA Video Server 開発指針
 
-- HLG→SDRの初期接続は CAMERA_HDR_SDR.md を参照。入力factsを保持し、既知HLG/DV8-CCID4 base layerだけを変換。96画像/4秒/3秒期限と実行中監査を維持する。PCの色計算・HTTP証拠とテレビ画面の成功は分ける。fps改善はgrid-v2で一区切り、未確認30p/60pは通常広告へ追加しない。
+- HLG→SDRの初期接続は CAMERA_HDR_SDR.md を参照。入力factsを保持し、既知HLG/DV8-CCID4 base layerだけを変換。clapは全画面・zero offsetの有理数完全一致だけを検証済みno-opとして扱う。96画像/4秒/3秒期限と実行中監査を維持する。PCの色計算・HTTP証拠とテレビ画面の成功は分ける。fps改善はgrid-v2で一区切り、未確認30p/60pは通常広告へ追加しない。
 
 
 ## 汎用動画JITの設計原則
