@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import {displayGeometry} from './display-geometry.js';
 import {execute,ffmpeg} from './prepare-executor.js';
+import {requireHdrColourTool} from './hdr-jit-pipeline.js';
 
 export interface HdrNormalizationPlan {
- version:'hlg1000-sdr100-mobius-v1';
+ version:'hlg1000-sdr100-mobius-v1'|'hlg1000-sdr203-bt2446a-v2a';
  input:{codec:'hevc';width:number;height:number;bitDepth:10;chroma:'420';transfer:'arib-std-b67';primaries:'bt2020';matrix:'bt2020nc';range:'tv'};
  fitWidth:number;fitHeight:number;
- referencePeakNits:1000;targetNits:100;
+ referencePeakNits:1000;targetNits:100|203;
  dolbyVision:'absent'|'profile8-ccid4-base-layer-only';
  dynamicMetadataApplied:false;
 }
@@ -28,15 +29,17 @@ export function hdrNormalizationPlan(probe:any):HdrNormalizationPlan|undefined {
  if(sar&&header?.sar&&Math.abs(Number(sar[1])/Number(sar[2])-header.sar[0]/header.sar[1])>1e-4)return;
  const dar=geometry.plan?.displayDar??(sar&&Number(sar[2])>0?v.width*Number(sar[1])/Number(sar[2])/v.height:header?.sar?v.width*header.sar[0]/header.sar[1]/v.height:undefined);
  if(!dar||!Number.isFinite(dar)||dar<1/16||dar>16)return;
- return {version:'hlg1000-sdr100-mobius-v1',input:{codec:'hevc',width:v.width,height:v.height,bitDepth:10,chroma:'420',transfer:'arib-std-b67',primaries:'bt2020',matrix:'bt2020nc',range:'tv'},fitWidth:dar>=16/9?1920:Math.max(2,Math.round(1080*dar/2)*2),fitHeight:dar>=16/9?Math.max(2,Math.round(1920/dar/2)*2):1080,referencePeakNits:1000,targetNits:100,dolbyVision:dv.length?'profile8-ccid4-base-layer-only':'absent',dynamicMetadataApplied:false};
+ return {version:'hlg1000-sdr203-bt2446a-v2a',input:{codec:'hevc',width:v.width,height:v.height,bitDepth:10,chroma:'420',transfer:'arib-std-b67',primaries:'bt2020',matrix:'bt2020nc',range:'tv'},fitWidth:dar>=16/9?1920:Math.max(2,Math.round(1080*dar/2)*2),fitHeight:dar>=16/9?Math.max(2,Math.round(1920/dar/2)*2):1080,referencePeakNits:1000,targetNits:203,dolbyVision:dv.length?'profile8-ccid4-base-layer-only':'absent',dynamicMetadataApplied:false};
 }
 /** HLG reference display 1000 nit -> linear BT.709 -> tone map -> dithered SDR. */
 export function hdrSpatialFilter(plan:HdrNormalizationPlan){
+ if(plan.version==='hlg1000-sdr203-bt2446a-v2a')return `libplacebo=w=${plan.fitWidth}:h=${plan.fitHeight}:format=yuv420p:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:tonemapping=bt.2446a:gamut_mode=perceptual:peak_detect=0:apply_dolbyvision=0:contrast_recovery=0:upscaler=lanczos:downscaler=lanczos:dither_temporal=0,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,setsar=1,setfield=prog,sidedata=mode=delete`;
  assert.equal(plan.version,'hlg1000-sdr100-mobius-v1');
  return `zscale=rangein=limited:matrixin=bt2020nc:primariesin=bt2020:transferin=arib-std-b67:transfer=linear:primaries=bt709:matrix=gbr:range=full:npl=100:agamma=0:w=${plan.fitWidth}:h=${plan.fitHeight}:filter=lanczos,format=gbrpf32le,tonemap=tonemap=mobius:param=0.3:desat=0:peak=10,zscale=transfer=bt709:primaries=bt709:matrix=bt709:range=limited:npl=100:dither=error_diffusion,format=yuv420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,setsar=1,setfield=prog,sidedata=mode=delete`;
 }
 const filters=new Map<string,Promise<void>>();
-export function requireHdrFilters(){const tool=ffmpeg();let task=filters.get(tool);if(!task){task=execute(tool,['-hide_banner','-filters'],{windowsHide:true,timeout:5000,maxBuffer:1024*1024}).then(r=>{for(const name of ['zscale','tonemap','sidedata'])assert.ok(new RegExp('\\s'+name+'\\s').test(r.stdout),'HDR filter unavailable: '+name);});filters.set(tool,task);task.catch(()=>filters.delete(tool));}return task;}
+export function requireHdrFilters(){return requireHdrColourTool();}
+export function requireLegacyHdrFilters(){const tool=ffmpeg();let task=filters.get(tool);if(!task){task=execute(tool,['-hide_banner','-filters'],{windowsHide:true,timeout:5000,maxBuffer:1024*1024}).then(r=>{for(const name of ['zscale','tonemap','sidedata'])assert.ok(new RegExp('\\s'+name+'\\s').test(r.stdout),'HDR filter unavailable: '+name);});filters.set(tool,task);task.catch(()=>filters.delete(tool));}return task;}
 export class HdrDecodedAudit {
  frames=0;colourFrames=0;
  private colour:Record<string,string>={};

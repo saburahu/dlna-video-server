@@ -1,6 +1,6 @@
 # DLNA Video Server 開発指針
 
-- HLG→SDRの初期接続は CAMERA_HDR_SDR.md を参照。現行v1は実機の肌色評価により色品質採用保留。再生/時計検証を色の合格とせず、参照白・中間調・gamut処理を再設計する。追加gammaや素材別色補正で済ませない。入力factsを保持し、既知HLG/DV8-CCID4 base layerだけを変換。clapは全画面・zero offsetの有理数完全一致だけを検証済みno-opとして扱う。96画像/4秒/3秒期限と実行中監査を維持する。PCの色計算・HTTP証拠とテレビ画面の成功は分ける。fps改善はgrid-v2で一区切り、未確認30p/60pは通常広告へ追加しない。
+- HLG→SDRは CAMERA_HDR_SDR.md を参照。v2-A固定プレビューは実機色評価で良好、通常JITはlibplacebo BT.2446A/perceptualを色専用workerへ接続する。PTS付きNUT/pipe、native音声・エンコード、両worker回収と論理JIT上限1を維持し、ライブJITの実機成功は別途記録する。旧v1は実機の肌色評価により色品質採用保留、比較・再現用に保持。再生/時計検証を色の合格とせず、参照白・中間調・gamut処理を再設計する。追加gammaや素材別色補正で済ませない。入力factsを保持し、既知HLG/DV8-CCID4 base layerだけを変換。clapは全画面・zero offsetの有理数完全一致だけを検証済みno-opとして扱う。96画像/4秒/3秒期限と実行中監査を維持する。PCの色計算・HTTP証拠とテレビ画面の成功は分ける。fps改善はgrid-v2で一区切り、未確認30p/60pは通常広告へ追加しない。
 
 
 ## 汎用動画JITの設計原則

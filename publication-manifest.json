@@ -469,7 +469,9 @@
     "tsconfig.json",
     "VIRTUAL_FOLDERS.md",
     "WMA_PRO_AUTOMATIC_INPUT.md",
-    "WMV_SEEK_STAGE2.md"
+    "WMV_SEEK_STAGE2.md",
+    "src/hdr-jit-pipeline.ts",
+    "test/hdr-jit-pipeline.test.ts"
   ],
   "reviewedReceiverModelDocs": {
     "README.md": {

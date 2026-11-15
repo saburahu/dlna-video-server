@@ -1,6 +1,6 @@
 # HLG撮影動画のSDR正規化
 
-> 色品質の採用保留：実機で肌色の違和感が報告された。v1の配信・復号成功を色品質の合格と扱わない。出力transferは同梱zscaleの実測でBT.1886相当を確認しており、追加gammaで補正しない。白レベル・中間調・perceptual gamut mappingと独立参照を揃えて再評価するまで、HDR対応範囲を拡大しない。
+> v2-A固定プレビューはユーザーの実機比較でv1より自然と評価された。v1の色品質保留は維持し、通常JITはv2-Aへ接続する。固定プレビューの成功と通常ライブJITの実機成功を区別する。
 
 ## 採用範囲
 
@@ -8,7 +8,7 @@
 
 Dolby Visionはprofile 8、compatibility ID 4、BLあり／ELなしのHLG互換ベースレイヤーのみ扱う。RPU動的メタデータは適用しない。未知のDV、PQ、未知色、4:2:2、高fpsを同時に許可しない。初期HDR経路は単一AAC LC stereoに限定し、未知の補助音声は黙って破棄せず保留する。既存の独立2音声経路は変更しない。
 
-## 画素処理
+## v1の画素処理（比較・再現用に保持）
 
 `hlg1000-sdr100-mobius-v1`は、1000nitのHLG基準ディスプレイと100nitのSDRを設計基準にする。これは素材の実測ピーク値ではない。
 
@@ -39,3 +39,16 @@ fpsの厳密化・60p PN探索は別課題として保存する。今回の主�
 MOVのclapが1個・32byteで、幅/高さがsample寸法と有理数で完全一致し、両offsetが0かつ全分母が正の場合だけ、切り抜きなしと検証する。非零offset、実crop、欠落分母、重複、破損は許可しない。旧clean-aperture-unverifiedの該当キャッシュだけを追加probeし、ID/source key/保存cadenceを保持する。
 
 代表HLG素材と既存SDR対照のテレビ再生はユーザー報告で成功。HLGの色はユーザーが判断できないと報告しており、色の正しさ・今回のSeek/EOF成功までは主張しない。次の異なる撮影条件で確認を続ける。
+
+
+## v2-Aの通常ライブJIT
+
+`hlg1000-sdr203-bt2446a-v2a`を既知HLG入力の通常計画とする。libplacebo BT.2446A＋perceptual gamut mapping、動的peak検出なし、RPU適用なし、contrast recoveryなしを固定する。評価したlibplacebo 7.350.0の参照条件はHLG peak1000nit / SDR white203nit / SDR black0.203nit。素材の実測ピークや校正したテレビ輝度ではない。ライブラリ更新時は既定値・出力一致を再確認し、色を暗黙に再調整しない。追加gammaや素材別補正は行わない。
+
+製品FFmpegは音声・libx264・TS生成に維持する。色変換専用のlibplacebo/Vulkan対応FFmpegを`PT3_HDR_FFMPEG`で指定できる。未指定時は製品FFmpeg自身を検査する。利用可能なlibplaceboがなければ理由を記録して失敗し、v1へ黙って戻さない。既存の対応ビルド7.1.1は色変換のみで使用し、AACには使わない。依存バイナリを自動ダウンロード・交換しない。
+
+色workerは入力PTS監査→既存の回転・表示幾何→固定出力格子→色変換→fit/padを行う。8bit SDR rawvideoをNUTへ格納し、1/90000のPTSとともにpipeで渡す。rawvideoフレーム番号から時刻を再構築せず、全編事前変換や一時完成動画を作らない。NUTで欠ける色属性は変換済み画素へBT.709 limitedとして明示的に再付与する。native workerは同じSeek anchorで原本音声を別入力し、既存のtrim/PCM時計/AAC priming・64ms終端監査を維持する。
+
+pipeのbackpressureを使い、再生停止・置換・片側失敗時には両workerのstdioを閉じて終了を待つ。論理JIT枠は従来どおり1。worker2個を並行JIT2枠とは扱わず、前workerの終了前に次の論理JITを開始しない。Vulkan初期化は再生要求時に行い、失敗を黙ってCPUの異なる色方式へ置換しない。
+
+入力範囲は変更しない。HDRの高fps・未知DV・未知/補助音声は保留し、既存SDR・MPEG-2・録画TS・独立2音声を変更しない。通常JITの実機評価、長尺・Seek・cold-start・資源回収は固定プレビューとは別に記録する。

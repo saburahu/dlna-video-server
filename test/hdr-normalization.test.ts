@@ -8,7 +8,7 @@ test('HLG base layer plan keeps original input facts and does not enable direct/
  for(const change of [(p:any)=>p.streams[0].color_transfer='smpte2084',(p:any)=>p.streams[0].color_range='pc',(p:any)=>p.streams[0].pix_fmt='yuv422p10le',(p:any)=>p.streams[0].side_data_list[0].dv_profile=5,(p:any)=>p.streams[0].side_data_list[0].dv_bl_signal_compatibility_id=1,(p:any)=>p.streams[0].side_data_list[0].el_present_flag=1,(p:any)=>p.streams[0].field_order='tt',(p:any)=>p.streams[0].r_frame_rate='60/1',(p:any)=>p.streams.push({...p.streams[1],codec_name:undefined,codec_tag_string:'apac'}),(p:any)=>delete p.streams[0].sample_aspect_ratio]){const rejected=fixture();change(rejected);assert.equal(hdrNormalizationPlan(rejected),undefined);}
 });
 test('HDR filter executes in float before dithering and preserves the existing AAC/transport arguments',()=>{
- const p=fixture(),plan=hdrNormalizationPlan(p)!;
+ const p=fixture(),plan={...hdrNormalizationPlan(p)!,version:'hlg1000-sdr100-mobius-v1' as const,targetNits:100 as const};
  const normal=jitArguments('generic.mov',2989,10,undefined,undefined,undefined,{receiverCfr:COMMON_AVC_CFR}),hdr=jitArguments('generic.mov',2989,10,undefined,undefined,undefined,{receiverCfr:COMMON_AVC_CFR,hdrNormalization:plan});
  const vf=hdr[hdr.indexOf('-vf')+1];assert(vf.startsWith('sidedata=mode=delete,showinfo='));assert(vf.indexOf('fps=')<vf.indexOf('zscale='));assert(vf.indexOf('format=gbrpf32le')<vf.indexOf('tonemap='));assert(vf.indexOf('tonemap=')<vf.indexOf('dither=error_diffusion'));assert(vf.includes('transferin=arib-std-b67'));assert(vf.includes('primaries=bt709'));assert(!vf.includes('prev_selected_t'));assert.equal(hdr[hdr.indexOf('-color_trc')+1],'bt709');
  for(const key of ['-af','-c:a','-profile:a','-ar','-ac','-b:a','-x264-params','-muxrate','-muxdelay','-pcr_period','-output_ts_offset'])assert.equal(hdr[hdr.indexOf(key)+1],normal[normal.indexOf(key)+1]);
@@ -33,7 +33,7 @@ test('HLG grayscale has independently computed luminance, monotone SDR highlight
  const run=(filter:string,pix:string)=>execute(ffmpeg(),['-v','error','-nostdin','-f','rawvideo','-pixel_format','yuv420p10le','-video_size','16x16','-framerate','1','-i',file,'-vf',filter,'-pix_fmt',pix,'-threads','1','-f','rawvideo','pipe:1'],{windowsHide:true,encoding:'buffer',maxBuffer:1024*1024,timeout:10000});
  const floats=(await run(linear,'gbrpf32le')).stdout;
  for(let i=0;i<values.length;i++){const e=(Math.round(64+876*values[i])-64)/876,a=.17883277,b=1-4*a,c=.5-a*Math.log(4*a),scene=e<=.5?e*e/3:(Math.exp((e-c)/a)+b)/12,expected=10*Math.pow(scene,1.2);assert(Math.abs(floats.readFloatLE(i*3072)-expected)<.002,'BT2100 1000nit reference linearization');}
- const plan=hdrNormalizationPlan(fixture())!,filter=hdrSpatialFilter(plan).replace('w=1920:h=1080','w=16:h=16').replace('pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,','');
+ const plan={...hdrNormalizationPlan(fixture())!,version:'hlg1000-sdr100-mobius-v1' as const,targetNits:100 as const},filter=hdrSpatialFilter(plan).replace('w=1920:h=1080','w=16:h=16').replace('pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,','');
  const mapped=(await run(filter,'yuv420p')).stdout,levels=values.map((_,i)=>mapped[i*384]);assert.equal(levels[0],16);assert(Math.abs(levels.at(-1)!-235)<=1);assert(levels.every((n,i)=>!i||n>levels[i-1]),'highlights remain distinct');
  for(let frame=0;frame<values.length;frame++)for(let i=256;i<384;i++)assert(Math.abs(mapped[frame*384+i]-128)<=1,'neutral chroma');
  // Independent BT.2020 NCL -> inverse HLG -> luminance OOTF -> BT.709 matrix.
