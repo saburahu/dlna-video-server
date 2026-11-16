@@ -99,3 +99,5 @@ RC clean-install finding: compactCatalogProbe must preserve ffprobe stream id fo
 Explicit legacy-jp-lan injection may reuse the historical unconfirmed JP declaration for a bound receiver in an isolated trial. Complete profile conformance is not claimed; default high-grid mode remains loopback-only with PN omitted. No normal policy/UI toggle or model/source exception is introduced.
 
 - 1080p59.94の互換性実績はAVC_HIGH_GRID_TRIAL.md参照。共通ContentDirectory JITの明示DI avc5994Compatibilityは隔離deploymentのみ、通常launcher既定無効。モデル名・個体IDのfps許可や他受信機への自動展開は禁止。HEAD/GET/Seekの格子、binding、64ms監査を共有し、60/1入力の速度を変えず60000/1001へPTSサンプリングする。固定RCを変更しない。
+
+- 最新指示により、既存のクライアント画面から受信機単位の最小限のAVC出力設定を許可した。AVC_FRAME_RATE_SETTINGS.md参照。通常factoryは保存済み設定と現在のpeer bindingを照合し、既定は従来契約。モデル名の自動許可や素材別補正を追加しない。旧avc5994Compatibility DIは再現専用として保持し、通常利用はDI不要。HDR入力範囲と色・音声監査を広げない。

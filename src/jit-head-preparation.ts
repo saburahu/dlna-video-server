@@ -3,6 +3,7 @@ import type {ServerResponse} from 'node:http';
  * Release only after awaited preparation has unwound, not on socket close. */
 export class JitHeadPreparation {
  private active=0;
+ get busy(){return this.active>0;}
  constructor(private limit=2){}
  acquire(res:ServerResponse){
   if(this.active>=this.limit){res.writeHead(409,{'Content-Length':0,'Retry-After':'1'});res.end();return;}

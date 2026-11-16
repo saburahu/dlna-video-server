@@ -210,6 +210,8 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
     automaticIdle:()=>jit.automaticIdle(),
     clientDiagnostics:()=>jit.clientDiagnostics(),
     automaticStatus:()=>jit.automaticStatus(),
+    avcFrameRateStatus:()=>jit.avcFrameRateStatus(),
+    configureAvcFrameRate:(input:unknown)=>jit.configureAvcFrameRate(input),
     mpeg2TrialStatus:()=>jit.mpeg2TrialStatus(),
     configureMpeg2Trial:(input:unknown)=>jit.configureMpeg2Trial(input),
     jitStatus:()=>jit.status(),

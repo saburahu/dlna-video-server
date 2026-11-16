@@ -17,3 +17,7 @@ Use a dedicated deployment with the existing peer access restriction and unique 
 The current receiver implementation family is shared by receivers with different historical playback results. An empty Sink or the JP name alone cannot distinguish progressive 59.94 acceptance. Consequently a global automatic rollout to only one model would need an unsupported model/identity exception and is not implemented. Broader normal use needs a general observable output-contract capability or separately established common recipe; another receiver is not forced to retest merely to retain its fallback.
 
 Exact 60/1 input is sampled by presentation time to 60000/1001 without speed/pitch change. For sustained exact 60p the output is 1000/1001 of the input picture density (about one fewer sample every 16.68 seconds). A local opening observation does not prove all-source CFR. The streaming PTS audit and fixed output contract remain active. No 60/1 output support is implied.
+
+## Normal management integration
+
+The old isolated DI experiment above is preserved for reproduction. Ordinary server use now reuses the existing Clients UI and a currently bound receiver output preference, defaulting to the established contract. See AVC_FRAME_RATE_SETTINGS.md for activation, scope, consistency checks and restoration. This does not turn the historical experiment into normative certification or automatically enable any model/family.
