@@ -95,3 +95,5 @@ Eight HDR playback successes and SDR28 evidence retained. Colour v2-A fixed; hig
 RC clean-install finding: compactCatalogProbe must preserve ffprobe stream id for moov alternate-audio proof. Old multi-audio MOV caches missing IDs receive a selective bounded reprobe; source keys/cadence retained. Normal scan/probe plus packaged HTTP must be tested, not only frozen trial inventories.
 
 1080p59.94 experiment: reuse common JIT with injected output rate, Main4.2 and rational TS grid audit. Loopback only with actual bounded HDR high cadence; no normal advertisement/receiver model rule. Fixed RC remains separate. See AVC_HIGH_GRID_TRIAL.md.
+
+Explicit legacy-jp-lan injection may reuse the historical unconfirmed JP declaration for a bound receiver in an isolated trial. Complete profile conformance is not claimed; default high-grid mode remains loopback-only with PN omitted. No normal policy/UI toggle or model/source exception is introduced.
