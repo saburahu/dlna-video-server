@@ -148,7 +148,7 @@ export function avc5994CompatibilityInput(config:Parameters<typeof createJitServ
  profile.video.value.level=42;profile.video.value.timing.id='compatibility-main42-5994';profile.video.value.timing.constraint.maxMBPS=522240;
  const cap=reference.capabilitySnapshot;
  const clientTrial=runtime.clientTrial??{version:'jit-client-trial-v1' as const,enabled:true,deviceId:cap.deviceId,sinkHash:cap.sinkHash,targetProfile:reference.targetProfile,recipeFingerprint:'',containers:['mp4','matroska'],reference:''};
- return {config:{...config,avcFrameRate:'60000/1001' as const},runtime:{...runtime,reference,clientTrial:{...clientTrial,recipeFingerprint:jitRecipeFingerprint(profile),automaticEvidence:undefined,reference:'Explicit JP1080p59.94 compatibility selection; normative conformance unconfirmed'},...(authorization?{avcFrameRateAuthorization:authorization}:{}),avcOutputExperiment:authorization?'receiver-compatibility' as const:'legacy-jp-lan' as const}};
+ return {config:{...config,avcFrameRate:'60000/1001' as const},runtime:{...runtime,reference,clientTrial:{...clientTrial,containers:clientTrial.containers.filter(c=>['mp4','matroska'].includes(c)),recipeFingerprint:jitRecipeFingerprint(profile),automaticEvidence:undefined,reference:'Explicit JP1080p59.94 compatibility selection; normative conformance unconfirmed'},...(authorization?{avcFrameRateAuthorization:authorization}:{}),avcOutputExperiment:authorization?'receiver-compatibility' as const:'legacy-jp-lan' as const}};
 }
 
 /** Opt-in sources only. Runtime objects are client/resource scoped, never a global transcoder. */
