@@ -44,6 +44,11 @@ $name = Read-Host 'Server name shown on TV (blank = keep existing / DLNA Video S
 if ($name) { $cli += @('--name', $name) }
 $seconds = Read-Host 'Library refresh interval in seconds (blank = keep existing / 1800)'
 if ($seconds) { $cli += @('--scan-seconds', $seconds) }
+$hdrWorker = Read-Host 'Optional HDR colour FFmpeg 7.1.1 path (blank = retain / SDR only)'
+if ($hdrWorker) {
+  & $node $control hdr --file $hdrWorker --data $data
+  if ($LASTEXITCODE -ne 0) { throw 'HDR configuration failed; see HDR-INSTALL.md' }
+}
 & $node @cli
 if ($LASTEXITCODE -ne 0) { throw 'Setup failed' }
 $auto = Read-Host 'Start automatically at this user logon? [y/N]'

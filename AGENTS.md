@@ -88,3 +88,6 @@ MOV_DISPLAY_NORMALIZATION.mdを参照。実matrixの直交回転と明示track�
 
 
 - HDR補助音声はMOVの有効フラグ・代替group・track ID・明示fallback参照とAAC/APACのstream factsが一致した場合だけ、enabled AAC stereoを明示indexで選ぶ。未知trackや別言語2音声は捨てない。入力facts/元streamsを保存し、実行projectionだけを使う。HDR highは保存highだけでなく90画像以上の約59.94/60Hz限定PTS証拠が必要。共通29.97p互換出力では時間サンプルが約半減することを記録し、未確認60p PNへ置換しない。色設定・速度・音声時計・64ms監査・JIT上限1は維持する。
+
+## HDR release candidate 0.6.0-rc.1
+Eight HDR playback successes and SDR28 evidence retained. Colour v2-A fixed; high HDR three use 29.97p. Two long high HDR TV EOFs unconfirmed. Native 8.1.2 AAC and external pinned 7.1.1 colour worker remain separate. 60p experiments must use an independent branch/output and must not modify this candidate. No publication or operational deployment authorized.

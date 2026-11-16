@@ -1,3 +1,5 @@
+> Development candidate: **v0.6.0-rc.1**. Published v0.5.0 remains unchanged. See [HDR installation](packaging/HDR-INSTALL.md) for the optional external colour worker and GPU requirements.
+
 v0.5.0の正式版です。[59.94p自動選択・更新方法・既知の制限](packaging/release-notes/0.5.0.md)。
 
 v0.4.4：放送メタデータと番組時間軸によるシーンジャンプを統合。X9900R／DBR-T1010の確認範囲・境界制限は[リリースノート](packaging/release-notes/0.4.4.md)を参照。

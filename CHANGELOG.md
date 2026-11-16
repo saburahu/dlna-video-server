@@ -1,3 +1,11 @@
+# 0.6.0-rc.1 — local release candidate
+
+Not a formal release; no automatic deployment.
+
+Since v0.5.0: common camera InputFacts, MOV recognition, safe camera/recording TS classification, SDR rotation/fit/pad, improved single CFR sampling, HLG-compatible HDR v2-A live two-worker JIT, proven AAC alternate selection for APAC, and high-fps HDR 29.97p compatibility conversion. Existing recording, MPEG-2 and independent dual-audio paths remain protected. 4K copy and 60p experiments are not normal playback promises.
+
+See HDR-INSTALL.md for external colour-worker installation, GPU requirements, tested scope, known limits and rollback. HDR colour quality and eight HDR playback cases were accepted by the user; two long high-fps TV natural EOFs remain unconfirmed. Repeated rapid DBR skips may freeze playback; stop and reopen the programme.
+
 # 変更履歴
 
 ## 0.5.0（2026-11-07）

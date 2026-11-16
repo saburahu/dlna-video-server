@@ -1,0 +1,10 @@
+{
+  "version": "7.1.1-full_build",
+  "libplacebo": "7.350.0",
+  "sha256": "b1383f5d07470d503edecdaee4bddc5891e986e916a698299b357f79cfe445fd",
+  "bundled": false,
+  "role": "colour only; never AAC",
+  "license": "GPLv3",
+  "upstream": "https://www.gyan.dev/ffmpeg/builds/",
+  "source": "https://github.com/FFmpeg/FFmpeg/commit/db69d06eee"
+}
