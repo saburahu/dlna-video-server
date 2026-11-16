@@ -2,7 +2,7 @@ import {jitPlaybackProbe} from './mov-audio-selection.js';
 import {inspectMovDisplayHeader} from './mov-display-header.js';
 import {audioCopyPlan,audioCopyRequest,AUDIO_COPY_PROFILE,AUDIO_COPY_PROTOCOL,type AudioCopyPlan} from './audio-copy-plan.js';
 import {createAudioCopyRuntime} from './audio-copy-runtime.js';
-import {hdrNormalizationPlan} from './hdr-normalization.js';
+import {hdrNormalizationPlan,hdrObservedHighCfr} from './hdr-normalization.js';
 import {inputFacts,movInputIssue,movGeometryPlan} from './input-facts.js';
 import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
@@ -18,7 +18,7 @@ import {scopedWmaInputPermission,wmaInputBinding,type WmaInputPermission} from '
 import {receiverCfrBinding,type ReceiverCfrTrial} from './receiver-cfr-trial.js';
 import type {ReceiverWmvCfrTrial} from './receiver-wmv-cfr-trial.js';
 import {isMpeg2JitTarget,MPEG2_JIT_PROTOCOL,MPEG2_JIT_FEATURES,mpeg2Seek} from './mpeg2-jit-target.js';
-import {matchingJitTrial,type JitClientTrial} from './jit-client-trial.js';
+import {matchingJitTrial,jitRecipeFingerprint,type JitClientTrial} from './jit-client-trial.js';
 import {parseSinkProtocolInfo} from './playback-decision.js';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -124,6 +124,8 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
 
 type Runtime = Awaited<ReturnType<typeof createJitServer>>;
 interface Dependencies {
+  /** Deployment-level compatibility experiment. No normal setting or model/identity rule. */
+  avc5994Compatibility: true;
   inspect: typeof inspectJitMetadata;
   capability: typeof acquireCapability;
   createRuntime: typeof createJitServer;
@@ -135,10 +137,22 @@ interface Dependencies {
   resolveSeek:typeof resolveJitSeek;
 }
 
+/** Adapt the established runtime contract only inside an explicitly isolated deployment.
+ * Never inferred from model/UDN/source identity, nor persisted as normative proof. */
+export function avc5994CompatibilityInput(config:Parameters<typeof createJitServer>[0], runtime:Parameters<typeof createJitServer>[1], enabled=false){
+ if(!enabled||!runtime||config.receiverCfr!==COMMON_AVC_CFR||config.dualAudio||config.experimentalClock||!runtime.clientTrial||!hdrObservedHighCfr(runtime.probe))return {config,runtime};
+ const reference=structuredClone(runtime.reference),profile=reference.policy.profiles.find(p=>p.id===reference.targetProfile);
+ if(!profile||profile.id!=='legacy-jp-observed'||profile.video.value.level!==40||profile.transport.value.profileName!=='AVC_TS_JP_AAC_T')return {config,runtime};
+ profile.video.value.level=42;profile.video.value.timing.id='compatibility-main42-5994';profile.video.value.timing.constraint.maxMBPS=522240;
+ return {config:{...config,avcFrameRate:'60000/1001' as const},runtime:{...runtime,reference,clientTrial:{...runtime.clientTrial,recipeFingerprint:jitRecipeFingerprint(profile),automaticEvidence:undefined,reference:'Explicit isolated JP1080p59.94 compatibility deployment; normative conformance unconfirmed'},avcOutputExperiment:'legacy-jp-lan' as const}};
+}
+
 /** Opt-in sources only. Runtime objects are client/resource scoped, never a global transcoder. */
 export function createExperimentalJit(directory: string, trace: JitTrace, overrides: Partial<Dependencies> = {}) {
   const deps = { inspect: inspectJitMetadata, capability: acquireCapability, createRuntime: createJitServer, timing:chooseJitTiming, checkpoints:seekCheckpoints, resolveSeek:resolveJitSeek,
     devices: async () => await readShadowJson<RegisteredDmp[]>(path.join(shadowDirectory(), 'devices.json')) ?? [], ...overrides };
+  const baseRuntime=deps.createRuntime;
+  if(deps.avc5994Compatibility)deps.createRuntime=async(config,runtime)=>{const chosen=avc5994CompatibilityInput(config,runtime,true);trace('AVC_COMPATIBILITY_SELECTION',{outputRate:chosen.config.avcFrameRate??'established-contract',sourceHeaderRate:runtime?.probe?.streams?.find((s:any)=>s.codec_type==='video')?.r_frame_rate,reason:chosen.config.avcFrameRate?'bounded-progressive-HDR-high-evidence; explicit-isolated-deployment':'existing-contract-kept; outside-validated-high-grid-scope',normativeConformance:'unconfirmed; no family-wide promotion'});return baseRuntime(chosen.config,chosen.runtime);};
   const automatic=createAutomaticJitClients(directory,trace,async(remote,known=[],diagnostic)=>
     (deps.discover??discoverClientEndpoints)(remote,[...known,...await deps.devices()],diagnostic));
   const copyRuntime=createAudioCopyRuntime(trace);
@@ -190,7 +204,8 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
   const mpeg2Peers=()=>automatic.peers().flatMap(peer=>peer.endpoints.map(endpoint=>{const selected=clientPolicy(policyValue,peer.remoteIp),cap=selected?.capabilities.find(c=>normalizedIp(c.remoteIp)===normalizedIp(peer.remoteIp));const eligible=peer.fresh&&!!selected?._admission?.binding&&selected?.targetProfile==='mpeg2-jp-pcr-split-v1'&&cap?.deviceId===endpoint.capability.deviceId&&cap.controlUrl===endpoint.capability.controlUrl;return {endpoint,eligible,automaticCandidateEligible:selected?._admission?.route==='automatic',reason:eligible?'current-bound-mpeg2-client':'Current request/endpoint/target not confirmed; open receiver Browse first'};}));
   const mpeg2Settings=createMpeg2TrialSettings(path.join(directory,'jit.json'),mpeg2Peers,deps.capability,()=>preparing.size>0||[...sessions.values()].some(s=>s.runtime?.status().active||s.runtime?.status().executors));
   function resourceBinding(p:ExperimentalJitPolicy,cap:CapabilitySnapshot,entry:ExperimentalEntry,mpeg2:boolean,correction:ReturnType<typeof commonAvcCadence>,dual:ReturnType<typeof selectDualAudio>['plan']){
-    const binding=wmaInputBinding(p._admission?.binding,scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,entry.lightweightProbe));
+    const baseBinding=deps.avc5994Compatibility&&!mpeg2?snapshotHash(JSON.stringify({base:p._admission?.binding,compatibility:'jp-1080p5994-v1'})):p._admission?.binding;
+    const binding=wmaInputBinding(baseBinding,scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,entry.lightweightProbe));
     if(mpeg2&&entry.revisionedCadence){
       return snapshotHash(JSON.stringify({version:'catalog-mpeg2-source-v1',binding,receiver:[cap.deviceId,cap.sinkHash],target:p.targetProfile,source:entry.fingerprint,audio:dual}));
     }
@@ -330,7 +345,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
         if(req.headers['timeseekrange.dlna.org']){try{parseTimeSeek(String(req.headers['timeseekrange.dlna.org']),resource(entry,remote,p)!.durationSeconds);}catch(e){const status=timeSeekErrorStatus(e);trace('EXPERIMENTAL_JIT_SEEK_REJECTED',{status,reason:String(e)});res.writeHead(status,{'Content-Length':0,'Cache-Control':'no-store'});res.end();return;}}
         if(req.method==='GET'){
-          const limit=p.maxConcurrentSessions??2;
+          const limit=deps.avc5994Compatibility?1:p.maxConcurrentSessions??2;
           assert.ok(limit===1||limit===2,'JIT maxConcurrentSessions must be 1 or 2');
           lease=requests.begin(remote,generation,requestId,res,limit);if(!lease)return;
           await lease.ready();
@@ -418,8 +433,9 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           let actual = 0;
           if (range.start > 0) {
             const timing = p.policy.profiles.find(v => v.id === p.targetProfile)!.video.value.timing;
-            const minimum = minimumRemovalTicks(timing.constraint).minimumTicks;
-            const seek = mpeg2 ? mpeg2Seek(range.start) : await deps.resolveSeek(entry.fingerprint.path, await deps.checkpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock,preparationSignal(),Math.min(duration,range.start+3)), range.start,preparationSignal());
+            const highGrid=!!deps.avc5994Compatibility&&receiverCfr===COMMON_AVC_CFR&&!dual.plan&&!chosen.clock&&!!matchingJitTrial(p.clientTrials,cap,p.policy.profiles.find(v=>v.id===p.targetProfile)!)&&hdrObservedHighCfr(playbackProbe)&&p.targetProfile==='legacy-jp-observed';
+            const minimum = minimumRemovalTicks(highGrid?{...timing.constraint,maxMBPS:522240}:timing.constraint).minimumTicks;
+            const seek = mpeg2 ? mpeg2Seek(range.start) : await deps.resolveSeek(entry.fingerprint.path, await deps.checkpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(highGrid?{timing,rate:'60000/1001'}:chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock,preparationSignal(),Math.min(duration,range.start+3)), range.start,preparationSignal());
             actual = Math.min(seek.firstVideoTicks, seek.audioTrimTicks - 1920) / 90000;
           }
           check();res.writeHead(200, { 'Content-Type': 'video/vnd.dlna.mpeg-tts', 'Accept-Ranges': 'none', 'contentFeatures.dlna.org': mpeg2?MPEG2_JIT_FEATURES:JIT_FEATURES, 'transferMode.dlna.org': 'Streaming', 'TimeSeekRange.dlna.org': `npt=${Math.max(0, actual).toFixed(6)}-${(range.end ?? duration).toFixed(6)}/${duration.toFixed(6)}` }); res.end(); return;
@@ -428,7 +444,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         preparing.add(remote);
         let runtime: Runtime;
         try {
-          const key = snapshotHash(JSON.stringify({ fingerprint: entry.fingerprint, policy: p.policy, target: p.targetProfile, deviceId:cap.deviceId,controlUrl:cap.controlUrl, receiverCfr, ...(fieldTrial?{mpeg2FieldMode:productFields?MPEG2_TEMPORAL_FIELDS_POLICY:'loopback-trial'}:{}), dualAudio:dual.plan, clientTrial:matchingJitTrial(p.clientTrials,cap,p.policy.profiles.find(v=>v.id===p.targetProfile)!), sinkHash: cap.sinkHash,...(timingMode!=='original'?{timingChoice:{key:chosen.key,clock:chosen.clock}}:{}) }));
+          const key = snapshotHash(JSON.stringify({ fingerprint: entry.fingerprint, policy: p.policy, target: p.targetProfile, avc5994Compatibility:!!deps.avc5994Compatibility, deviceId:cap.deviceId,controlUrl:cap.controlUrl, receiverCfr, ...(fieldTrial?{mpeg2FieldMode:productFields?MPEG2_TEMPORAL_FIELDS_POLICY:'loopback-trial'}:{}), dualAudio:dual.plan, clientTrial:matchingJitTrial(p.clientTrials,cap,p.policy.profiles.find(v=>v.id===p.targetProfile)!), sinkHash: cap.sinkHash,...(timingMode!=='original'?{timingChoice:{key:chosen.key,clock:chosen.clock}}:{}) }));
           for (const [id, old] of sessions) {
             if (id.startsWith(remote + '/') && (id !== sessionId || old.key !== key)) { await old.runtime.stop(); sessions.delete(id); }
             else if (!requests.has(id.slice(0,id.indexOf('/'))) && !old.runtime.status().active && id !== sessionId) sessions.delete(id);

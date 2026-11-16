@@ -97,3 +97,5 @@ RC clean-install finding: compactCatalogProbe must preserve ffprobe stream id fo
 1080p59.94 experiment: reuse common JIT with injected output rate, Main4.2 and rational TS grid audit. Loopback only with actual bounded HDR high cadence; no normal advertisement/receiver model rule. Fixed RC remains separate. See AVC_HIGH_GRID_TRIAL.md.
 
 Explicit legacy-jp-lan injection may reuse the historical unconfirmed JP declaration for a bound receiver in an isolated trial. Complete profile conformance is not claimed; default high-grid mode remains loopback-only with PN omitted. No normal policy/UI toggle or model/source exception is introduced.
+
+- 1080p59.94の互換性実績はAVC_HIGH_GRID_TRIAL.md参照。共通ContentDirectory JITの明示DI avc5994Compatibilityは隔離deploymentのみ、通常launcher既定無効。モデル名・個体IDのfps許可や他受信機への自動展開は禁止。HEAD/GET/Seekの格子、binding、64ms監査を共有し、60/1入力の速度を変えず60000/1001へPTSサンプリングする。固定RCを変更しない。

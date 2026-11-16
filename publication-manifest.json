@@ -297,6 +297,7 @@
     "test/automatic-jit-client.test.ts",
     "test/automatic-recording-inventory.test.ts",
     "test/automatic-wmapro-input.test.ts",
+    "test/avc-compatibility-deployment.test.ts",
     "test/avc-high-grid.test.ts",
     "test/avc-http-control.test.ts",
     "test/avc-picture-trial.test.ts",
