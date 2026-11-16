@@ -1,4 +1,4 @@
-# HDR v2-A installation — 0.6.0-rc.1
+# HDR v2-A installation — 0.6.0-rc.2
 
 This is a local release candidate, not a published release. SDR and recording playback do not require the HDR colour worker.
 
@@ -23,7 +23,7 @@ The pinned v2-A conversion is BT.2446A tone mapping with perceptual gamut mappin
 
 ## Evidence and limitations
 
-Eight HDR MOVs received good playback feedback in the recording-programme UI. Three high-fps HDR sources currently use 1080p29.97 compatibility output, losing roughly half the temporal samples. 60p is an independent future experiment. Two long high-fps sources have playback/PC evidence but their TV natural EOF remains unconfirmed. Twenty-eight SDR MOV successes remain evidence for their tested output recipe. These are not claims that all camera videos or all receivers work.
+Eight HDR MOVs received good playback feedback in the recording-programme UI. High-rate HDR retains the established 1080p29.97 default. A saved receiver output preference can select shared 1080p59.94 where the validated input gates pass; see AVC-FRAME-RATE-ja.md. Exact JP normative conformance is unconfirmed. Two long high-fps sources have playback/PC evidence but their TV natural EOF remains unconfirmed. Twenty-eight SDR MOV successes remain evidence for their tested output recipe. These are not claims that all camera videos or all receivers work.
 
 Rapid repeated 30-second skips on a DBR may stop picture playback. Root cause is unresolved. Stop playback and reopen the same programme; the tested receiver can resume at its remembered position.
 

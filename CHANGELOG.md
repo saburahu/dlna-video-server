@@ -1,3 +1,9 @@
+## 0.6.0-rc.2（実機受け入れ用RC）
+
+- 共通1080p59.94出力と通常クライアント管理UIの受信機出力設定を統合。既定は従来契約。
+- HDR v2-A、SDR、MPEG-2、録画TS、Direct Playを維持。JPの詳細規範適合性は未確認。
+- Private/Publicのクリーン配布ZIPから実機受け入れを行う候補。正式公開なし。
+
 # 0.6.0-rc.1 — local release candidate
 
 Not a formal release; no automatic deployment.
