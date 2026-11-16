@@ -1,7 +1,8 @@
+import {parseMovAudioFacts,type MovAudioFacts} from './mov-audio-selection.js';
 import {promises as fs} from 'node:fs';
 export const MOV_DISPLAY_HEADER_VERSION=1;
 /** Track presentation dimensions are observed metadata, not a default SAR. */
-export interface MovDisplayHeader {version:1;trackId?:number;trackWidth?:number;trackHeight?:number;width?:number;height?:number;matrix?:number[];sar?:[number,number];sarSource?:'pasp'|'tkhd-and-sample-entry';cleanAperture?:'full-sample-zero-offset';issue?:string;scope:'bounded-moov; no sample/timestamp scan'}
+export interface MovDisplayHeader {version:1;audioFacts?:MovAudioFacts;trackId?:number;trackWidth?:number;trackHeight?:number;width?:number;height?:number;matrix?:number[];sar?:[number,number];sarSource?:'pasp'|'tkhd-and-sample-entry';cleanAperture?:'full-sample-zero-offset';issue?:string;scope:'bounded-moov; no sample/timestamp scan'}
 const identity=[65536,0,0,0,65536,0,0,0,1073741824];
 export function parseMovDisplayHeader(b:Buffer):MovDisplayHeader{
  const result=(v:Partial<MovDisplayHeader>):MovDisplayHeader=>({version:1,scope:'bounded-moov; no sample/timestamp scan',...v});
@@ -20,7 +21,7 @@ export function parseMovDisplayHeader(b:Buffer):MovDisplayHeader{
   if(!Number.isInteger(trackWidth)||!Number.isInteger(trackHeight)||trackWidth<=0||trackHeight<=0||width<=0||height<=0)throw Error('track-dimensions-unverified');
   const pasps=extra.filter(x=>x.type==='pasp');if(pasps.length>1)throw Error('pasp-ambiguous');let sar:[number,number]=[trackWidth*height,trackHeight*width],sarSource:MovDisplayHeader['sarSource']='tkhd-and-sample-entry';
   if(pasps.length){const p=pasps[0];if(p.end-p.data!==8)throw Error('pasp-layout-unverified');const h=b.readUInt32BE(p.data),v=b.readUInt32BE(p.data+4);if(!h||!v||Math.abs(h/v-sar[0]/sar[1])>1e-4)throw Error('pasp-track-dimensions-conflict');sar=[h,v];sarSource='pasp';}
-  const gcd=(a:number,c:number):number=>c?gcd(c,a%c):a,g=gcd(...sar);sar=[sar[0]/g,sar[1]/g];return result({trackId,trackWidth,trackHeight,width,height,matrix,sar,sarSource,...(claps.length?{cleanAperture:'full-sample-zero-offset' as const}:{})});
+  const gcd=(a:number,c:number):number=>c?gcd(c,a%c):a,g=gcd(...sar);sar=[sar[0]/g,sar[1]/g];const audioFacts=parseMovAudioFacts(b);return result({...(audioFacts.tracks.length>1||audioFacts.issue?{audioFacts}:{}),trackId,trackWidth,trackHeight,width,height,matrix,sar,sarSource,...(claps.length?{cleanAperture:'full-sample-zero-offset' as const}:{})});
  }catch(e){return result({issue:e instanceof Error?e.message:String(e)});}
 }
 export async function inspectMovDisplayHeader(f:{path:string;size:number;mtimeMs:number},signal?:AbortSignal):Promise<MovDisplayHeader>{

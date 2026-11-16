@@ -1,3 +1,4 @@
+import {jitPlaybackProbe} from './mov-audio-selection.js';
 import {inspectMovDisplayHeader} from './mov-display-header.js';
 import {audioCopyPlan,audioCopyRequest,AUDIO_COPY_PROFILE,AUDIO_COPY_PROTOCOL,type AudioCopyPlan} from './audio-copy-plan.js';
 import {createAudioCopyRuntime} from './audio-copy-runtime.js';
@@ -91,7 +92,7 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
     probe.inputPictureStructure=hevcFrameSequence(result.stderr);
     probe.inputPictureStructureEvidence={status:'stream-header',reference:'HEVC SPS field_seq_flag / frame_field_info_present_flag; no decode',scope:'coded picture structure; source scan remains unknown'};headerProbe=true;
   }
-  if(/\.mov$/i.test(fingerprint.path)&&probe.streams?.some((s:any)=>s.codec_type==='video'&&(s.color_transfer==='arib-std-b67'||s.side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix')))&&(probe.movDisplayHeader?.version!==1||probe.movDisplayHeader?.issue==='clean-aperture-unverified')){probe.movDisplayHeader=await inspectMovDisplayHeader(fingerprint,signal);headerProbe=true;}
+  if(/\.mov$/i.test(fingerprint.path)&&probe.streams?.some((s:any)=>s.codec_type==='video'&&(s.color_transfer==='arib-std-b67'||s.side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix')))&&(probe.movDisplayHeader?.version!==1||probe.movDisplayHeader?.issue==='clean-aperture-unverified'||probe.streams.filter((s:any)=>s.codec_type==='audio').length>1&&!probe.movDisplayHeader?.audioFacts)){probe.movDisplayHeader=await inspectMovDisplayHeader(fingerprint,signal);headerProbe=true;}
   if(mp4AacOriginCandidate(probe)){
     const binaries=[ffmpeg(),ffprobe()];
     const versions=await Promise.all(binaries.map(async file=>{
@@ -208,6 +209,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     return {protocolInfo:plan.transport.protocolInfo,durationSeconds:plan.duration,targetProfile:AUDIO_COPY_PROFILE,clientBinding:plan.binding,audioCopy:plan};
   }
   function resource(entry: ExperimentalEntry, remote: string, p: ExperimentalJitPolicy): JitResource | undefined {
+    entry={...entry,lightweightProbe:jitPlaybackProbe(entry.lightweightProbe)};
     const copy=copyResource(entry,remote,p);if(copy)return copy;
     const resolved=clientPolicy(p,remote);if(!resolved)return; p=resolved;
     const item = entry.objectId.startsWith('experimental/catalog-item/')?undefined:p.items.find(i => i.objectId === entry.objectId);
@@ -354,7 +356,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           }
         }
         check();
-        const inspected = await deps.inspect(directory, entry.fingerprint,preparationSignal());check();
+        const rawInspection = await deps.inspect(directory, entry.fingerprint,preparationSignal());check();const inspected={...rawInspection,probe:jitPlaybackProbe(rawInspection.probe)};
         const playbackProbe={...inspected.probe,displayCadence};
         if(mpeg2Target){
           const cadence=resolvedDisplayCadence(playbackProbe);
@@ -374,7 +376,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         const hdr=mpeg2Target?undefined:hdrNormalizationPlan(playbackProbe);
         const actualInputIssue=movInputIssue(entry.filename,playbackProbe,hdr);
         if(actualInputIssue){stage('INPUT_FACTS_REJECTED',{reason:actualInputIssue});res.writeHead(422,{'Content-Length':0});res.end();return;}
-        const geometry=movGeometryPlan(entry.filename,playbackProbe,hdr);if((geometry||hdr)&&(mpeg2Target||resolvedDisplayCadence(playbackProbe)!=='low')){stage('INPUT_FACTS_REJECTED',{reason:'mov-oriented-cadence-or-output-unverified',cadence:resolvedDisplayCadence(playbackProbe)});res.writeHead(displayCadence?.failure?503:422,{'Content-Length':0});res.end();return;}
+        const geometry=movGeometryPlan(entry.filename,playbackProbe,hdr);if((geometry||hdr)&&(mpeg2Target||!commonAvcCadence(playbackProbe,true))){stage('INPUT_FACTS_REJECTED',{reason:'mov-oriented-cadence-or-output-unverified',cadence:resolvedDisplayCadence(playbackProbe)});res.writeHead(displayCadence?.failure?503:422,{'Content-Length':0});res.end();return;}
         stage('SOURCE_METADATA', { cacheHit: inspected.cacheHit }); stage('CACHE_LOOKUP', { metadata: inspected.cacheHit, cadence: 'incremental at start; fingerprint/policy checkpoint cache on seek' });
         assert.ok(Math.abs(Number(inspected.probe.format.duration) - resource(entry,remote,p)!.durationSeconds) < .001, 'Duration differs from catalog metadata');
         const devices = await deps.devices();check();

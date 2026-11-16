@@ -52,3 +52,14 @@ MOVのclapが1個・32byteで、幅/高さがsample寸法と有理数で完全�
 pipeのbackpressureを使い、再生停止・置換・片側失敗時には両workerのstdioを閉じて終了を待つ。論理JIT枠は従来どおり1。worker2個を並行JIT2枠とは扱わず、前workerの終了前に次の論理JITを開始しない。Vulkan初期化は再生要求時に行い、失敗を黙ってCPUの異なる色方式へ置換しない。
 
 入力範囲は変更しない。HDRの高fps・未知DV・未知/補助音声は保留し、既存SDR・MPEG-2・録画TS・独立2音声を変更しない。通常JITの実機評価、長尺・Seek・cold-start・資源回収は固定プレビューとは別に記録する。
+
+
+## 代替音声と高fps HDRの対応拡大
+
+MOVのenabled AAC stereoとdisabled APACが同じ非零alternate groupに属し、APACのfall参照がAACのtrack IDを指す場合、同じ録音の互換音声としてAACを選択する。stream ID/fourcc/defaultフラグ、sample rate、言語、開始/終了時刻も照合する。4ch APAC自体の復号・空間レンダリングを実装したわけではない。未知trackや独立した2音声を破棄する一般許可にはしない。原streams/InputFactsを維持し、JITのみ明示stream indexによるprojectionを使う。順番やhandler名だけでは選択しない。
+
+根拠：Apple TN3177 https://developer.apple.com/documentation/technotes/tn3177-understanding-alternate-audio-track-groups-in-movie-files 。既存cacheのうちMOVの追加音声関係が不足するものだけ、bounded moov情報を追加取得する。ID/source版/cadenceを全件失効しない。
+
+59.94/60p HDRでは、従来の色条件と走査条件を満たし、限定復号90～96画像・1～4秒の約60Hz優勢/連続区間が証明された場合に、共通29.97p AVC互換出力を使える。保存high分類・平均fpsだけでは許可しない。50p/120p/異常PTS/不足証拠/未知HDRは今回の新規許可対象外。冒頭だけの証拠を全編CFR保証とは扱わず、再生中も元PTSを逐次監査する。
+
+fpsフィルター1段でPTSをサンプリングし、greedy selectを重ねず、速度・音声pitch・全体の時間長を維持する。60pからの互換出力では保持する時間サンプル数は約半分になる。元fps維持を断念した最終設計ではなく、既存の録画番組UIで先に再生対象を増やす互換経路である。60p/別解像度のPC実験や受信機試験は通常PNの適格性と区別し、未確認PNや1080p60へ不適合なlevel4.0契約を流用しない。v2-Aのトーン/色域設定自体は変更しない。

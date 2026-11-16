@@ -23,8 +23,8 @@ export function hdrPipelineArguments(base:string[]){
  const native=[...a.slice(0,a.indexOf('-copyts')),'-copyts','-f','nut','-i','pipe:0',...audioInput,...a.slice(input+2)];
  // NUT rawvideo does not carry every AVFrame colour field. Reattach only the
  // already-converted SDR facts; this is not a second colour/pixel conversion.
- const n=native.indexOf('-vf');native[n+1]='setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709,setsar=1,setfield=prog';for(let i=0;i<native.length-1;i++)if(native[i]==='-map'&&native[i+1]==='0:a:0')native[i+1]='1:a:0';
- assert(native.includes('1:a:0'));assert(!native.some(s=>s.includes('libplacebo=')));return{colour,native};
+ const n=native.indexOf('-vf');native[n+1]='setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709,setsar=1,setfield=prog';for(let i=0;i<native.length-1;i++)if(native[i]==='-map'&&/^0:(?:a:0|\d+)$/.test(native[i+1]))native[i+1]=native[i+1].replace(/^0:/,'1:');
+ assert(native.some((s,i)=>native[i-1]==='-map'&&/^1:(?:a:0|\d+)$/.test(s)));assert(!native.some(s=>s.includes('libplacebo=')));return{colour,native};
 }
 
 export function startHdrPipeline(args:string[],log:(category:string,detail:unknown)=>void){

@@ -471,7 +471,10 @@
     "WMA_PRO_AUTOMATIC_INPUT.md",
     "WMV_SEEK_STAGE2.md",
     "src/hdr-jit-pipeline.ts",
-    "test/hdr-jit-pipeline.test.ts"
+    "test/hdr-jit-pipeline.test.ts",
+    "src/mov-audio-selection.ts",
+    "test/mov-audio-selection.test.ts",
+    "test/hdr-high-compatibility.test.ts"
   ],
   "reviewedReceiverModelDocs": {
     "README.md": {

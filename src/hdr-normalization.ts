@@ -1,3 +1,4 @@
+import {jitPlaybackProbe} from './mov-audio-selection.js';
 import assert from 'node:assert/strict';
 import {displayGeometry} from './display-geometry.js';
 import {execute,ffmpeg} from './prepare-executor.js';
@@ -6,6 +7,7 @@ import {requireHdrColourTool} from './hdr-jit-pipeline.js';
 export interface HdrNormalizationPlan {
  version:'hlg1000-sdr100-mobius-v1'|'hlg1000-sdr203-bt2446a-v2a';
  input:{codec:'hevc';width:number;height:number;bitDepth:10;chroma:'420';transfer:'arib-std-b67';primaries:'bt2020';matrix:'bt2020nc';range:'tv'};
+ temporalConversion?:{policy:'hdr-high-pts-to-2997-v1';sourceHeaderRate:string;targetRate:'30000/1001';quality:string};
  fitWidth:number;fitHeight:number;
  referencePeakNits:1000;targetNits:100|203;
  dolbyVision:'absent'|'profile8-ccid4-base-layer-only';
@@ -13,12 +15,14 @@ export interface HdrNormalizationPlan {
 }
 /** Technical input scope, not a camera/container/name allowlist or receiver proof. */
 export function hdrNormalizationPlan(probe:any):HdrNormalizationPlan|undefined {
+ probe=jitPlaybackProbe(probe);
  const videos=probe?.streams?.filter((s:any)=>s.codec_type==='video')??[],audio=probe?.streams?.filter((s:any)=>s.codec_type==='audio')??[],v=videos[0];
  if(videos.length!==1||v.disposition?.attached_pic||v.codec_name!=='hevc'||v.profile!=='Main 10'||v.pix_fmt!=='yuv420p10le'||v.color_range!=='tv'||v.color_space!=='bt2020nc'||v.color_primaries!=='bt2020'||v.color_transfer!=='arib-std-b67')return;
  if(!(v.field_order==='progressive'||!v.field_order&&probe.inputPictureStructure==='frame-sequence'))return;
  if(![v.width,v.height].every(n=>Number.isSafeInteger(n)&&n>=2&&n%2===0)||v.width>4096||v.height>2160)return;
  const rate=(s:any)=>{const m=/^(\d+)\/(\d+)$/.exec(String(s));return m&&Number(m[2])>0?Number(m[1])/Number(m[2]):NaN;};
- if(!(rate(v.r_frame_rate)>0&&rate(v.r_frame_rate)<=30.001&&rate(v.avg_frame_rate)>0&&rate(v.avg_frame_rate)<=31))return;
+ const high=[60000/1001,60].some(n=>Math.abs(rate(v.r_frame_rate)-n)<.001)&&rate(v.avg_frame_rate)>55&&rate(v.avg_frame_rate)<=61;
+ if(!high&&!(rate(v.r_frame_rate)>0&&rate(v.r_frame_rate)<=30.001&&rate(v.avg_frame_rate)>0&&rate(v.avg_frame_rate)<=31))return;
  // Unknown spatial/alternative audio tracks are retained as facts but not silently discarded.
  if(audio.length!==1||audio[0].codec_name!=='aac'||audio[0].profile!=='LC'||audio[0].channels!==2||audio[0].channel_layout!=='stereo'||![44100,48000].includes(Number(audio[0].sample_rate)))return;
  const dv=(v.side_data_list??[]).filter((s:any)=>/dovi/i.test(s.side_data_type??''));
@@ -29,7 +33,7 @@ export function hdrNormalizationPlan(probe:any):HdrNormalizationPlan|undefined {
  if(sar&&header?.sar&&Math.abs(Number(sar[1])/Number(sar[2])-header.sar[0]/header.sar[1])>1e-4)return;
  const dar=geometry.plan?.displayDar??(sar&&Number(sar[2])>0?v.width*Number(sar[1])/Number(sar[2])/v.height:header?.sar?v.width*header.sar[0]/header.sar[1]/v.height:undefined);
  if(!dar||!Number.isFinite(dar)||dar<1/16||dar>16)return;
- return {version:'hlg1000-sdr203-bt2446a-v2a',input:{codec:'hevc',width:v.width,height:v.height,bitDepth:10,chroma:'420',transfer:'arib-std-b67',primaries:'bt2020',matrix:'bt2020nc',range:'tv'},fitWidth:dar>=16/9?1920:Math.max(2,Math.round(1080*dar/2)*2),fitHeight:dar>=16/9?Math.max(2,Math.round(1920/dar/2)*2):1080,referencePeakNits:1000,targetNits:203,dolbyVision:dv.length?'profile8-ccid4-base-layer-only':'absent',dynamicMetadataApplied:false};
+ return {...(high?{temporalConversion:{policy:'hdr-high-pts-to-2997-v1' as const,sourceHeaderRate:v.r_frame_rate,targetRate:'30000/1001' as const,quality:'PTS-based sampling retains normal speed and audio; about half the temporal samples of 60p'}}:{}),version:'hlg1000-sdr203-bt2446a-v2a',input:{codec:'hevc',width:v.width,height:v.height,bitDepth:10,chroma:'420',transfer:'arib-std-b67',primaries:'bt2020',matrix:'bt2020nc',range:'tv'},fitWidth:dar>=16/9?1920:Math.max(2,Math.round(1080*dar/2)*2),fitHeight:dar>=16/9?Math.max(2,Math.round(1920/dar/2)*2):1080,referencePeakNits:1000,targetNits:203,dolbyVision:dv.length?'profile8-ccid4-base-layer-only':'absent',dynamicMetadataApplied:false};
 }
 /** HLG reference display 1000 nit -> linear BT.709 -> tone map -> dithered SDR. */
 export function hdrSpatialFilter(plan:HdrNormalizationPlan){
@@ -55,3 +59,6 @@ export class HdrDecodedAudit {
  }
  finish(){assert.ok(this.frames>0&&this.colourFrames===this.frames&&Object.keys(this.colour).length===0,'Incomplete HDR decoded colour evidence');}
 }
+
+/** Opening evidence only. Normal later low-fps variation stays on the same output grid. */
+export function hdrObservedHighCfr(probe:any){const plan=hdrNormalizationPlan(probe),e=probe?.displayCadence;if(!plan?.temporalConversion||e?.version!==1||e.failure||e.cadence!=='high'||e.timing!=='dense'||e.frames<90||e.frames>96||!(e.spanSeconds>=1&&e.spanSeconds<=4))return false;const a=e.intervals?.approximate;return !!a&&a['60']>=e.frames-3&&!a['50']&&!a['120']&&e.intervals.dense>=e.frames-3&&e.intervals.longestDenseRun>=80;}

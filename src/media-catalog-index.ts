@@ -101,7 +101,7 @@ export class MediaIndex {
   this.db.exec(`UPDATE media SET probe_status='pending',probe_attempts=0
    WHERE availability='available' AND container='mov' AND probe_status='ready'
     AND CASE WHEN json_valid(metadata) THEN
-     (coalesce(json_extract(metadata,'$.movDisplayHeader.version'),0)<1 OR json_extract(metadata,'$.movDisplayHeader.issue')='clean-aperture-unverified')
+     (coalesce(json_extract(metadata,'$.movDisplayHeader.version'),0)<1 OR json_extract(metadata,'$.movDisplayHeader.issue')='clean-aperture-unverified' OR (json_extract(metadata,'$.movDisplayHeader.audioFacts') IS NULL AND (SELECT count(*) FROM json_each(metadata,'$.streams') a WHERE json_extract(a.value,'$.codec_type')='audio')>1))
      AND (EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s, json_each(s.value,'$.side_data_list') d
       WHERE json_extract(s.value,'$.codec_type')='video' AND json_extract(d.value,'$.side_data_type')='Display Matrix')
      OR EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s

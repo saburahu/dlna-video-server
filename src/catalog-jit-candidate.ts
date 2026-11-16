@@ -1,3 +1,4 @@
+import {jitPlaybackProbe} from './mov-audio-selection.js';
 import {hdrNormalizationPlan} from './hdr-normalization.js';
 import {movInputIssue,movGeometryPlan} from './input-facts.js';
 import {mpeg2TrialState} from './receiver-mpeg2-trial.js';
@@ -18,6 +19,7 @@ import {automaticWmaProInput} from './automatic-wmapro-input.js';
 /** Pure metadata admission; cadence is checked by the existing runtime, never guessed from extension. */
 export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPolicy,cap:CapabilitySnapshot){
  try{
+  entry={...entry,lightweightProbe:jitPlaybackProbe(entry.lightweightProbe)};
   if(!p.catalogMetadataResources||!entry.lightweightProbe||entry.sourceStale)return;
   const hdr=hdrNormalizationPlan(entry.lightweightProbe);
   if(movInputIssue(entry.filename,entry.lightweightProbe,hdr))return;

@@ -1,9 +1,11 @@
+import {movAudioSelection} from './mov-audio-selection.js';
 import {hdrNormalizationPlan,type HdrNormalizationPlan} from './hdr-normalization.js';
 import {displayGeometry} from './display-geometry.js';
 /** Observed header facts, never a playback/receiver certificate. Additive cache v1. */
 export const INPUT_FACTS_VERSION=1;
 const present=(s:any,keys:string[])=>Object.fromEntries(keys.filter(k=>s?.[k]!==undefined).map(k=>[k,s[k]]));
 export function inputFacts(probe:any){
+ if(probe?.sourceStreams)probe={...probe,streams:probe.sourceStreams};
  const streams=(probe?.streams??[]).map((s:any)=>({
   ...present(s,['index','codec_type','codec_name','codec_tag_string','profile','level','pix_fmt','bits_per_raw_sample','sample_fmt','sample_rate','channels','channel_layout','time_base','start_pts','start_time','duration_ts','duration','avg_frame_rate','r_frame_rate','field_order','width','height','coded_width','coded_height','sample_aspect_ratio','display_aspect_ratio','color_range','color_space','color_primaries','color_transfer','side_data_list','disposition']),
   tags:present(s.tags,['language','handler_name','rotate']),
@@ -14,8 +16,8 @@ export function inputFacts(probe:any){
  const videos=streams.filter((s:any)=>s.role==='video-candidate'),audio=streams.filter((s:any)=>s.role==='audio-candidate');
  const main=(s:any[])=>s.length===1?s[0].index:s.filter(x=>x.disposition?.default===1).length===1?s.find(x=>x.disposition?.default===1).index:undefined;
  return {version:INPUT_FACTS_VERSION,scope:'bounded-header; no full-file timing or receiver proof',container:present(probe?.format,['format_name','start_time','duration','size','bit_rate']),
-  brands:present(probe?.format?.tags,['major_brand','minor_version','compatible_brands']),...(probe.movDisplayHeader?{movDisplayHeader:probe.movDisplayHeader}:{}),streams,
-  selection:{video:main(videos),audio:main(audio),method:'unique-or-explicit-default; executor mapping unchanged'},
+  playbackAudioSelection:movAudioSelection(probe),brands:present(probe?.format?.tags,['major_brand','minor_version','compatible_brands']),...(probe.movDisplayHeader?{movDisplayHeader:probe.movDisplayHeader}:{}),streams,
+  selection:{video:main(videos),audio:main(audio),method:movAudioSelection(probe)?'verified-enabled-AAC-fallback; explicit-stream-index':'unique-or-explicit-default; executor mapping unchanged'},
   unknown:['edit-list-semantics','full-duration-PTS','receiver-compatibility'],
   normalizationRequired:streams.filter((s:any)=>s.codec_type==='video').flatMap((s:any)=>[...(s.bitDepth>8?['bit-depth']:[]),...(s.chroma&&s.chroma!=='420'?['chroma']:[]),...(s.color_range==='pc'?['range']:[]),
    ...(['smpte2084','arib-std-b67'].includes(s.color_transfer)||s.color_primaries==='bt2020'||['bt2020nc','bt2020c'].includes(s.color_space)||s.side_data_list?.some((d:any)=>/dovi|mastering display|content light/i.test(d.side_data_type??''))?['hdr-color']:[]),
@@ -37,7 +39,7 @@ export function movInputIssue(filename:string,probe:any,hdr?:HdrNormalizationPla
   if(!['h264','hevc'].includes(v[0].codec_name)||!(v[0].field_order==='progressive'||v[0].codec_name==='hevc'&&!v[0].field_order&&probe.inputPictureStructure==='frame-sequence'))return 'mov-oriented-decoder-scan-unverified';
   if(!hdr&&(v[0].color_range!=='tv'||v[0].color_space!=='bt709'||v[0].color_primaries!=='bt709'||v[0].color_transfer!=='bt709'))return 'mov-oriented-sdr-color-unverified';
   const rate=(s:unknown)=>{const m=/^(\d+)\/(\d+)$/.exec(String(s));return m&&Number(m[1])>0&&Number(m[2])>0?Number(m[1])/Number(m[2]):undefined;};
-  const nominal=rate(v[0].r_frame_rate),average=rate(v[0].avg_frame_rate);if(!nominal||!average||nominal>30.001||average>31)return 'mov-oriented-temporal-rate-unverified';
+  const nominal=rate(v[0].r_frame_rate),average=rate(v[0].avg_frame_rate);if(!nominal||!average||!hdr?.temporalConversion&&(nominal>30.001||average>31))return 'mov-oriented-temporal-rate-unverified';
  }
  if(v[0].side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix'&&d.rotation===undefined))return 'mov-display-matrix-unverified';
  if([v[0].color_space,v[0].color_primaries,v[0].color_transfer].includes('smpte240m'))return 'mov-sdr-color-normalization-unverified';

@@ -1,3 +1,4 @@
+import {hdrObservedHighCfr} from './hdr-normalization.js';
 import {resolvedDisplayCadence} from './display-cadence.js';
 /** Video cadence eligibility for the measured container/decoder combinations.
  * This does not admit a source, enroll audio, or assert clean decoded pixels.
@@ -25,5 +26,5 @@ export const COMMON_AVC_CFR='common-avc-30000-1001-grid-v2' as const;
 
 /** Select a fixed AVC grid from the source-versioned catalog snapshot. */
 export function commonAvcCadence(probe:any,avc:boolean):typeof COMMON_AVC_CFR|undefined {
- return avc&&resolvedDisplayCadence(probe)==='low'?COMMON_AVC_CFR:undefined;
+ return avc&&(resolvedDisplayCadence(probe)==='low'||hdrObservedHighCfr(probe))?COMMON_AVC_CFR:undefined;
 }
