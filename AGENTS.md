@@ -91,3 +91,5 @@ MOV_DISPLAY_NORMALIZATION.mdを参照。実matrixの直交回転と明示track�
 
 ## HDR release candidate 0.6.0-rc.1
 Eight HDR playback successes and SDR28 evidence retained. Colour v2-A fixed; high HDR three use 29.97p. Two long high HDR TV EOFs unconfirmed. Native 8.1.2 AAC and external pinned 7.1.1 colour worker remain separate. 60p experiments must use an independent branch/output and must not modify this candidate. No publication or operational deployment authorized.
+
+RC clean-install finding: compactCatalogProbe must preserve ffprobe stream id for moov alternate-audio proof. Old multi-audio MOV caches missing IDs receive a selective bounded reprobe; source keys/cadence retained. Normal scan/probe plus packaged HTTP must be tested, not only frozen trial inventories.
