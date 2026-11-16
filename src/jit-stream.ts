@@ -2,7 +2,7 @@ import {hdrSpatialFilter,type HdrNormalizationPlan} from './hdr-normalization.js
 import {AAC_ORIGIN_FILTER} from './mp4-aac-origin.js';
 import type {DisplayGeometry} from './display-geometry.js';
 import {COMMON_AVC_CFR,COMPATIBLE_CONTAINER_CFR} from './compatible-container-cfr.js';
-import {receiverCfrFirstTick,type ReceiverCfr} from './receiver-cfr-trial.js';
+import {receiverCfrFirstTick,avcFrameTicks,avcGridTimestamp,type AvcFrameRate,type ReceiverCfr} from './receiver-cfr-trial.js';
 import assert from 'node:assert/strict';
 import type {JitSeekPlan} from './jit-seek.js';
 import {createRequire} from 'node:module';
@@ -15,14 +15,17 @@ const require=createRequire(import.meta.url);
 const Packet=require('aribts/lib/packet') as new(b:Buffer)=>{decode():{PID:number;payload_unit_start_indicator:number;data_byte?:Buffer}};
 export interface JitStats {packets:number;audioFrames:number;videoPictures:number;pcrIntervals:number;maxPcrMs:number;ttsWraps:number;firstPcr?:number;lastPcr?:number;firstVideoPts?:number;lastVideoPts?:number;firstAudioPts?:number;lastAudioPts?:number;lastAudioFramePts?:number;minVideoDelta?:number;maxHeldBytes:number}
 export const newJitStats=():JitStats=>({packets:0,audioFrames:0,videoPictures:0,pcrIntervals:0,maxPcrMs:0,ttsWraps:0,maxHeldBytes:0});
-export interface JitSourceTransforms {audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
+export interface JitSourceTransforms {avcFrameRate?:AvcFrameRate;audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
 export function jitArguments(source:string,minimumTicks:number,seconds:number,seek?:JitSeekPlan,clock?:QuantizedTimingPolicy,encoderNominalRate?:string,transforms:JitSourceTransforms={}){
  assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0&&seconds>0&&Number.isFinite(seconds));
  // A fixed output grid enforces the removal interval itself. Thinning source
  // pictures first would discard useful images that fps can place on that grid.
  const fixedGrid=transforms.receiverCfr===COMMON_AVC_CFR;
- if(fixedGrid)assert.ok(!clock&&minimumTicks<=3003,'CFR grid must satisfy the target removal interval');
- const a=negativeControlVideoArguments(source,'pipe:1',1,seconds);a.splice(a.indexOf('-frames:v'),2);a.splice(a.indexOf('-an'),1);
+ if(transforms.avcFrameRate)assert.ok(fixedGrid,'Output rate override requires the common fixed grid');
+ const frameRate=transforms.avcFrameRate??'30000/1001';
+ if(fixedGrid)assert.ok(!clock&&minimumTicks<=Math.floor(avcFrameTicks(frameRate)),'CFR grid must satisfy the target removal interval');
+ const a=negativeControlVideoArguments(source,'pipe:1',1,seconds);
+ if(frameRate==='60000/1001'){a[a.indexOf('-level:v')+1]='4.2';a[a.indexOf('-x264-params')+1]+=':fps=60000/1001';}a.splice(a.indexOf('-frames:v'),2);a.splice(a.indexOf('-an'),1);
  if(!fixedGrid)a[a.indexOf('-vf')+1]=`select='isnan(prev_selected_t)+gte(round(t*90000)-round(prev_selected_t*90000),${minimumTicks})',`+a[a.indexOf('-vf')+1];
  a[a.indexOf('-mpegts_copyts')+1]='0';a[a.indexOf('-muxdelay')+1]=String(ENCODE_RECIPE.muxdelay);
  a.splice(a.indexOf('-f'),0,'-map','0:a:0','-c:a','aac','-profile:a','mpeg2_aac_low','-aac_pns','0','-ar','48000','-ac','2','-b:a','192k','-streamid','0:256','-streamid','1:257','-muxrate',String(ENCODE_RECIPE.muxrate),'-output_ts_offset',String(ENCODE_RECIPE.commonShiftTicks/90000-2*ENCODE_RECIPE.muxdelay),'-flush_packets','1');
@@ -81,8 +84,8 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
  if(transforms.receiverCfr){
    assert.ok(['receiver-cfr-30000-1001-v1','receiver-wmv3-cfr-30000-1001-trial-v1','receiver-h264-avi-cfr-30000-1001-trial-v1',COMPATIBLE_CONTAINER_CFR,COMMON_AVC_CFR].includes(transforms.receiverCfr));
   assert.ok(!clock,'Receiver CFR and source clock reconstruction are distinct policies');
-  const start=receiverCfrFirstTick(seek?.firstVideoTicks??0)/90000;
-  const fps=seek?`fps=30000/1001:round=near:start_time=${start}`:'fps=30000/1001:round=near';
+  const start=receiverCfrFirstTick(seek?.firstVideoTicks??0,frameRate)/90000;
+  const fps=seek?`fps=${frameRate}:round=near:start_time=${start}`:`fps=${frameRate}:round=near`;
   if(fixedGrid){
    // Keep the decoded-PTS audit and seek gates before sampling. Bound spatial
    // work by the output rate, including a later dense section of a low-fps input.
@@ -97,14 +100,15 @@ const pts=(b:Buffer)=>((b[0]>>1)&7)*2**30+b[1]*2**22+(b[2]>>1)*2**15+b[3]*2**7+(
 /** Keep at most one AAC PES plus intervening TS packets. Reuse aribts payload parsing.
  * MPEG-TS muxer rewrites the ADTS MPEG ID to zero despite MPEG-2 AAC encoder mode.
  * Only the ID bit changes; encoded LC payload, timestamps and packet positions do not. */
-export async function* normalizeJitAudio(input:AsyncIterable<Buffer>,stats:JitStats,minimum:number,options:{videoPid?:number;audioPid?:number;reordered?:boolean;maxReorderTicks?:number;exactVideoDelta?:number}={}){
+export async function* normalizeJitAudio(input:AsyncIterable<Buffer>,stats:JitStats,minimum:number,options:{videoPid?:number;audioPid?:number;reordered?:boolean;maxReorderTicks?:number;exactVideoDelta?:number;exactVideoRate?:AvcFrameRate}={}){
+ let videoRelative=0,videoIndex=0;
  const videoPid=options.videoPid??256,audioPid=options.audioPid??257;
  let queue:Buffer[]=[],parts:{packet:Buffer;offset:number;length:number}[]=[],size=0,expected=0,lastVideo:number|undefined,lastAudio:number|undefined;
  const counters=new Map<number,number>();
  const finish=()=>{const pes=Buffer.concat(parts.map(p=>p.packet.subarray(p.offset,p.offset+p.length)));assert.ok(expected&&size>=expected);assert.equal(pes.readUIntBE(0,3),1);assert.equal(pes[3],0xc0);let at=9+pes[8];assert.ok(at<expected);let frames=0;while(at<expected){assert.ok(at+7<=expected);assert.equal(pes[at],255);assert.equal(pes[at+1]&0xf6,0xf0);assert.equal(pes[at+2]>>6,1);assert.equal((pes[at+2]>>2)&15,3);assert.equal(((pes[at+2]&1)<<2)|(pes[at+3]>>6),2);const n=((pes[at+3]&3)<<11)|(pes[at+4]<<3)|(pes[at+5]>>5);assert.ok(n>=7&&at+n<=expected);let pos=at+1;for(const p of parts){if(pos<p.length){p.packet[p.offset+pos]|=8;break;}pos-=p.length;}at+=n;frames++;}assert.equal(at,expected);stats.audioFrames+=frames;stats.lastAudioFramePts=(lastAudio!+(frames-1)*1920)%2**33;parts=[];size=0;expected=0;};
  for await(const packet of input){const p=new Packet(packet).decode(),payload=p.data_byte;
   if(payload?.length&&[videoPid,audioPid].includes(p.PID)){const cc=packet[3]&15,prev=counters.get(p.PID);if(prev!==undefined)assert.equal(cc,(prev+1)&15,'Generated ES continuity error');counters.set(p.PID,cc);
-   if(p.payload_unit_start_indicator){assert.ok(payload.length>=14&&payload.readUIntBE(0,3)===1);assert.ok(payload[7]&128);const t=pts(payload.subarray(9,14));if(p.PID===videoPid){const d=payload[7]&64?pts(payload.subarray(14,19)):t;if(!options.reordered)assert.equal(d,t,'B0 expected');else assert.ok(modularDelta(t,d,2**33)<=(options.maxReorderTicks??9009),'Video reorder exceeds contract');if(lastVideo!==undefined){const delta=modularDelta(d,lastVideo,2**33);assert.ok(delta>=minimum&&delta<180000,`Video timing invalid: previousDts=${lastVideo}, currentDts=${d}, delta=${delta}, minimum=${minimum}, exclusiveMaximum=180000`);if(options.exactVideoDelta!==undefined)assert.equal(delta,options.exactVideoDelta,'Receiver CFR output grid');stats.minVideoDelta=Math.min(stats.minVideoDelta??Infinity,delta);}stats.firstVideoPts??=t;if(!options.reordered||stats.lastVideoPts===undefined||modularDelta(t,stats.lastVideoPts,2**33)<2**32)stats.lastVideoPts=t;lastVideo=d;stats.videoPictures++;}else{if(lastAudio!==undefined)assert.ok(modularDelta(t,lastAudio,2**33)>0);stats.firstAudioPts??=t;stats.lastAudioPts=t;lastAudio=t;}}
+   if(p.payload_unit_start_indicator){assert.ok(payload.length>=14&&payload.readUIntBE(0,3)===1);assert.ok(payload[7]&128);const t=pts(payload.subarray(9,14));if(p.PID===videoPid){const d=payload[7]&64?pts(payload.subarray(14,19)):t;if(!options.reordered)assert.equal(d,t,'B0 expected');else assert.ok(modularDelta(t,d,2**33)<=(options.maxReorderTicks??9009),'Video reorder exceeds contract');if(lastVideo!==undefined){const delta=modularDelta(d,lastVideo,2**33);assert.ok(delta>=minimum&&delta<180000,`Video timing invalid: previousDts=${lastVideo}, currentDts=${d}, delta=${delta}, minimum=${minimum}, exclusiveMaximum=180000`);if(options.exactVideoDelta!==undefined)assert.equal(delta,options.exactVideoDelta,'Receiver CFR output grid');if(options.exactVideoRate){videoIndex++;videoRelative+=delta;const expected=avcGridTimestamp(0,videoIndex,options.exactVideoRate);assert.ok(Math.abs(videoRelative-expected)<=1,'Rational CFR output grid drift');}stats.minVideoDelta=Math.min(stats.minVideoDelta??Infinity,delta);}stats.firstVideoPts??=t;if(!options.reordered||stats.lastVideoPts===undefined||modularDelta(t,stats.lastVideoPts,2**33)<2**32)stats.lastVideoPts=t;lastVideo=d;stats.videoPictures++;}else{if(lastAudio!==undefined)assert.ok(modularDelta(t,lastAudio,2**33)>0);stats.firstAudioPts??=t;stats.lastAudioPts=t;lastAudio=t;}}
   }
   if(p.PID===audioPid&&payload?.length){if(p.payload_unit_start_indicator){assert.equal(parts.length,0,'Incomplete audio PES');expected=payload.readUInt16BE(4)+6;assert.ok(expected>6&&expected<=65541);}assert.ok(expected,'Orphan AAC payload');parts.push({packet,offset:188-payload.length,length:payload.length});size+=payload.length;}
   if(parts.length){queue.push(packet);assert.ok(queue.length*188<=2*1024*1024,'AAC PES buffering limit');stats.maxHeldBytes=Math.max(stats.maxHeldBytes,queue.length*188);if(size>=expected){finish();yield* queue;queue=[];}}

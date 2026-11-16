@@ -22,4 +22,13 @@ export function receiverCfrTrial(trials:ReceiverCfrTrial[]|undefined,cap:Capabil
 export function receiverCfrBinding(binding:string|undefined,correction:ReceiverCfr|undefined){
  return binding&&correction?snapshotHash(JSON.stringify({binding,correction})):binding;
 }
-export const receiverCfrFirstTick=(sourceTick:number)=>Math.ceil(sourceTick/3003)*3003;
+export type AvcFrameRate='30000/1001'|'60000/1001';
+export function avcFrameTicks(rate:AvcFrameRate='30000/1001'){if(rate!=='30000/1001'&&rate!=='60000/1001')throw Error('Unsupported AVC grid');return rate==='60000/1001'?1501.5:3003;}
+export function receiverCfrFirstTick(sourceTick:number,rate:AvcFrameRate='30000/1001'){
+ const step=avcFrameTicks(rate);let index=Math.ceil(sourceTick/step);
+ while(index>0&&Math.round((index-1)*step)>=sourceTick)index--;
+ while(Math.round(index*step)<sourceTick)index++;
+ return Math.round(index*step);
+}
+/** Integer TS ticks approximate a rational grid; never require a constant 1501 tick delta. */
+export function avcGridTimestamp(origin:number,index:number,rate:AvcFrameRate){return origin+Math.round(index*avcFrameTicks(rate));}

@@ -9,13 +9,13 @@ import {isMpeg2JitTarget,planMpeg2Jit} from './mpeg2-jit-target.js';
 import type {DisplayGeometry} from './display-geometry.js';
 
 /** Supported executor contract, not a source title/model rule or an unknown fallback. */
-export function planJitExecution(source:MediaCharacteristics, candidate:DecisionCandidate,geometry?:DisplayGeometry,hdr?:HdrNormalizationPlan) {
+export function planJitExecution(source:MediaCharacteristics, candidate:DecisionCandidate,geometry?:DisplayGeometry,hdr?:HdrNormalizationPlan,avcFrameRate?:'30000/1001'|'60000/1001') {
   assert.ok(!geometry||!isMpeg2JitTarget(candidate.target),'Oriented MOV requires the verified AVC output contract');
   assert.ok(!hdr||!isMpeg2JitTarget(candidate.target),'HDR normalizer requires AVC output');
   if(isMpeg2JitTarget(candidate.target))return planMpeg2Jit(source,candidate);
   assert.ok(!candidate.blockers.length && jitExecutorKind(candidate.strategy)==='software-main40-jp', 'Decision executor not connected');
   const v=candidate.target.video.value,a=candidate.target.audio.value,t=candidate.target.transport.value,r=ENCODE_RECIPE;
-  assert.ok(v.codec===r.codec&&v.profile===r.profile&&v.level===r.level&&v.codedWidth===r.width&&v.codedHeight===r.codedHeight&&v.scan==='progressive'&&v.bitDepth===8&&v.chroma==='420'&&v.maxDpbFrames>=r.refs&&v.maxBitrate>=r.vbvRate&&v.maxCpbBits>=r.vbvSize,'Target not supported by certified encoder recipe');
+  assert.ok(v.codec===r.codec&&v.profile===r.profile&&v.level===(avcFrameRate==='60000/1001'?42:r.level)&&v.codedWidth===r.width&&v.codedHeight===r.codedHeight&&v.scan==='progressive'&&v.bitDepth===8&&v.chroma==='420'&&v.maxDpbFrames>=r.refs&&v.maxBitrate>=r.vbvRate&&v.maxCpbBits>=r.vbvSize,'Target not supported by certified encoder recipe');
   assert.ok(a.codec==='aac'&&a.format==='mpeg2-aac-lc'&&a.maxChannels>=r.audioChannels&&a.sampleRates.includes(r.audioRate)&&t.profileName==='AVC_TS_JP_AAC_T'&&t.mime==='video/vnd.dlna.mpeg-tts'&&t.framing==='jp-content-packet'&&t.seek==='time','Target audio/transport not connected');
   assertJitSource(source,hdr);
   assert.ok(candidate.transforms.some(x=>x.kind==='audio-format-normalization'),'Executor would perform audio work outside decision');
@@ -29,5 +29,5 @@ export function planJitExecution(source:MediaCharacteristics, candidate:Decision
     resize:candidate.transforms.some(x=>x.kind==='resize'),minimumTicks:minimumRemovalTicks(v.timing.constraint).minimumTicks,
     cadence: candidate.cadence ? (candidate.cadence.required?'required':'not-required') : candidate.cadenceSummary ? (candidate.cadenceSummary.required?'required':'not-required') : 'runtime-evaluated',
     video:{codec:v.codec,profile:v.profile,level:v.level,width:r.width,height:r.height,bFrames:r.bFrames},
-    audio:{codec:a.codec,format:a.format,rate:r.audioRate,channels:r.audioChannels},transport:t};
+    audio:{codec:a.codec,format:a.format,rate:r.audioRate,channels:r.audioChannels},transport:avcFrameRate==='60000/1001'?{...t,profileName:undefined}:t};
 }
