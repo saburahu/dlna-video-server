@@ -1,4 +1,6 @@
-> Development candidate: **v0.6.0-rc.2**. Published v0.5.0 remains unchanged. See [HDR installation](packaging/HDR-INSTALL.md) for the optional external colour worker and GPU requirements.
+HDR runtime: Private bundles one FFmpeg 8.1.2 full; Public selects one external full build. No separate 7.1.1 colour path is needed. See packaging/HDR-INSTALL.md.
+
+> Development candidate: **v0.6.0-rc.3**. Published v0.5.0 remains unchanged. See [HDR installation](packaging/HDR-INSTALL.md) for the optional external colour worker and GPU requirements.
 
 v0.5.0の正式版です。[59.94p自動選択・更新方法・既知の制限](packaging/release-notes/0.5.0.md)。
 

@@ -510,6 +510,7 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
         try{const input=JSON.parse(await body(req,1024)),state=recordingDisplayTrial.select(input.condition,input.regzaIds===undefined?false:input.regzaIds,input.sceneProgramDate===undefined?false:input.sceneProgramDate,input.recordedStartDate===undefined?false:input.recordedStartDate);log('RECORDING_DIDL_TRIAL','Presentation condition selected',state);return sendJson(res,200,state);}catch(e){return sendJson(res,400,{error:String(e)});}
       }
       if (url.pathname === "/api/status") return sendJson(res, 200, { running: true, productVersion: PRODUCT_VERSION, buildId: process.env.PT3_BUILD_ID ?? null, baseUrl: baseUrl(), settings, trial,recordingDidlTrial:recordingDisplayTrial.status(),
+        hdrRuntime: (()=>{try{return JSON.parse(process.env.PT3_HDR_RUNTIME_DIAGNOSTIC??'null');}catch{return null;}})(),
         logStorage: { directory: diskLog.directory, maxBytes: diskLog.maxBytes, archives: diskLog.archives, error: logError },
         pcrCache: pcrIndexCacheStatus(),
         programCount: programs.length, logs: logs.slice(-20), interfaces: availableInterfaces() });

@@ -39,7 +39,7 @@ async function doctor(){
  for(const e of ['libx264','mpeg2video','aac'])if(!new RegExp('\\b'+e+'\\b').test(ff))throw Error('Required encoder missing: '+e);
  execFileSync(external.ffprobe,['-version'],{stdio:'pipe',windowsHide:true});
  const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE probe(id INTEGER)');db.close();
- console.log(JSON.stringify({ok:true,node:process.version,release:manifest.release,data,ffmpeg:'user-managed-external',sqlite:true,hdr:await inspectHdrWorker(root,config,process.env,{gpu:true})},null,2));
+ console.log(JSON.stringify({ok:true,node:process.version,release:manifest.release,data,ffmpeg:'user-managed-external',sqlite:true,hdr:await inspectHdrWorker(root,config,{PT3_FFMPEG:(await externalFFmpeg(root,config)).ffmpeg},{gpu:true})},null,2));
 }
 // Copy only application state, never recordings, symlinks, diagnostics or artifacts.
 const stateFiles=['pcr-cache-policy.json','pcr-cache.sqlite','pcr-cache.sqlite-wal','pcr-cache.sqlite-shm','settings.json','programs.json','client-family-cache.json','playback-shadow/devices.json','playback-shadow/policy.json','experimental-catalog/jit.json','experimental-catalog/library.json','experimental-catalog/automatic.json','experimental-catalog/media-index.sqlite','experimental-catalog/media-index.sqlite-wal','experimental-catalog/media-index.sqlite-shm','experimental-catalog/client-family-bindings.json'];
@@ -61,10 +61,10 @@ async function copyState(from,to){
 try{
  if(cmd==='ffmpeg'){await offline();const external=await externalFFmpeg(root,{ffmpegDirectory:option('--directory')});config={...config,ffmpegDirectory:external.directory};await write(path.join(root,'launcher.json'),config);console.log('FFmpeg configured: '+external.version);}
  else if(cmd==='hdr'){
-  await offline();const file=option('--file');if(!file)throw Error('hdr --file PATH required');
-  const next={...config,hdrFfmpegPath:file};
-  const check=await inspectHdrWorker(root,next,{}, {gpu:true});if(!check.ready)throw Error('HDR unavailable: '+check.reason);
-  await write(path.join(root,'launcher.json'),next);console.log(JSON.stringify(check,null,2));
+  await offline();const file=option('--file'),native=(await externalFFmpeg(root,config)).ffmpeg;
+  if(file&&path.resolve(file)!==path.resolve(native))throw Error('HDR now shares normal FFmpeg. Select FFmpeg 8.1.2 full in Setup; no separate HDR path is accepted.');
+  const check=await inspectHdrWorker(root,config,{PT3_FFMPEG:native},{gpu:true});if(!check.ready)throw Error('HDR unavailable: '+check.reason+' '+check.help);
+  const {hdrFfmpegPath,...next}=config;await write(path.join(root,'launcher.json'),next);console.log(JSON.stringify(check,null,2));
  }
  else if(cmd==='doctor'){await doctor();console.log(firewallText(inspectFirewall(root,await json(path.join(data,'settings.json')).catch(()=>({})))));}
  else if(cmd==='firewall'){const r=inspectFirewall(root,await json(path.join(data,'settings.json')).catch(()=>({})));console.log(args.includes('--json')?firewallJson(r):firewallText(r));}

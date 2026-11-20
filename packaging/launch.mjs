@@ -1,4 +1,4 @@
-import {hdrWorkerPath} from './hdr-worker.mjs';
+import {hdrWorkerPath,inspectHdrWorker} from './hdr-worker.mjs';
 // Distribution host only. Playback remains the unchanged compiled server.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -13,7 +13,6 @@ const manifest=JSON.parse(await fs.readFile(path.join(root,'manifest.json'),'utf
 process.env.PT3_BUILD_ID=manifest.buildId??manifest.release;
 if(manifest.candidateFeatures?.mpeg2BoundExpansion==='automatic-v1')process.env.PT3_MPEG2_CANDIDATE_AUTO='1';else delete process.env.PT3_MPEG2_CANDIDATE_AUTO;
 const config=JSON.parse(await fs.readFile(path.join(root,'launcher.json'),'utf8'));
-process.env.PT3_HDR_FFMPEG=hdrWorkerPath(root,config);
 const data=path.resolve(config.data),logs=path.join(data,'logs');
 await fs.mkdir(logs,{recursive:true});
 process.env.PT3_DATA_DIR=data;process.env.PT3_LOG_DIR=logs;
@@ -22,6 +21,10 @@ process.env.PT3_SHADOW_DIR=path.join(data,'playback-shadow');
 const external=await externalFFmpeg(root,config);
 process.env.PT3_FFMPEG=external.ffmpeg;
 process.env.PT3_FFPROBE=external.ffprobe;
+const hdrRuntime=await inspectHdrWorker(root,config,{PT3_FFMPEG:process.env.PT3_FFMPEG},{gpu:true});
+process.env.PT3_HDR_FFMPEG=process.env.PT3_FFMPEG;
+process.env.PT3_HDR_RUNTIME_DIAGNOSTIC=JSON.stringify(hdrRuntime);
+console.log('HDR_RUNTIME '+JSON.stringify(hdrRuntime));
 process.env.PATH=external.directory+path.delimiter+path.join(root,'runtime')+path.delimiter+process.env.PATH;
 if(config.disableSsdp)process.env.PT3_DISABLE_SSDP='1';else delete process.env.PT3_DISABLE_SSDP;
 process.chdir(root);

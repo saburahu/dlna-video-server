@@ -103,3 +103,5 @@ Explicit legacy-jp-lan injection may reuse the historical unconfirmed JP declara
 - 最新指示により、既存のクライアント画面から受信機単位の最小限のAVC出力設定を許可した。AVC_FRAME_RATE_SETTINGS.md参照。通常factoryは保存済み設定と現在のpeer bindingを照合し、既定は従来契約。モデル名の自動許可や素材別補正を追加しない。旧avc5994Compatibility DIは再現専用として保持し、通常利用はDI不要。HDR入力範囲と色・音声監査を広げない。
 
 - v0.6.0-rc.2は通常UIの受信機出力設定と共通1080p59.94を含む実機受け入れ候補。rc.1固定コミット/ZIPは保持し、実ZIPクリーン展開から検証する。新規変換方式や正式公開・運用更新は行わない。
+
+- rc.3 unifies packaged HDR/native processing on validated FFmpeg 8.1.2 full. Old separate colour paths are ignored; dashboard readiness is required in clean/update verification. Preserve v2-A settings and existing two-process timestamp/cancellation contracts. No operational deployment or publication authorized.

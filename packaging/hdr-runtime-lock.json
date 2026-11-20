@@ -1,10 +1,10 @@
 {
-  "version": "7.1.1-full_build",
-  "libplacebo": "7.350.0",
-  "sha256": "b1383f5d07470d503edecdaee4bddc5891e986e916a698299b357f79cfe445fd",
+  "version": "8.1.2-full_build",
+  "libplacebo": "7.365.0",
+  "sha256": "ad8f211bc894755e0061c55ab280ae00e8d3d4f15a8cc4372b24cfa247b5942e",
   "bundled": false,
-  "role": "colour only; never AAC",
+  "role": "One shared binary for colour and native AVC/AAC; existing two-process pipeline retained",
   "license": "GPLv3",
-  "upstream": "https://www.gyan.dev/ffmpeg/builds/",
-  "source": "https://github.com/FFmpeg/FFmpeg/commit/db69d06eee"
+  "upstream": "https://github.com/GyanD/codexffmpeg/releases/tag/8.1.2",
+  "source": "https://github.com/FFmpeg/FFmpeg/commit/38b88335f9"
 }

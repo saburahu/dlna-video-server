@@ -1,34 +1,21 @@
-# HDR v2-A installation — 0.6.0-rc.2
+# HDR runtime — v0.6.0-rc.3
 
-This is a local release candidate, not a published release. SDR and recording playback do not require the HDR colour worker.
+## One FFmpeg installation
 
-## Separate tools
+Private includes the validated Windows x64 FFmpeg 8.1.2 full build. Clean Setup requires no separate HDR FFmpeg path. Public does not redistribute FFmpeg: download the official Gyan 8.1.2 full static build, and select its bin directory containing ffmpeg.exe and ffprobe.exe in the existing Setup flow. Essentials does not include libplacebo and is insufficient for HDR. Public may still use supported essentials builds for SDR; the dashboard explains unavailable HDR.
 
-The native FFmpeg 8.1.2 handles AAC, AVC encoding and TS generation. Private bundles this build; Public requires the external native tools described in INSTALL. Do not select FFmpeg 7.1.1 as the native tool: its AAC clock is not the validated path.
+HDR and normal AVC/AAC use the same executable in two managed processes. Existing NUT timestamp transfer, cancellation, clock auditing, tone mapping and colour settings are retained. A Vulkan-capable GPU and working Vulkan driver are required. GPU capability is checked at packaged startup, and the dashboard shows readiness, errors and the remedy. No automatic unvalidated CPU colour fallback is used.
 
-HDR colour conversion uses a separate user-installed Gyan FFmpeg 7.1.1 full build with libplacebo 7.350.0. It is not included in either ZIP. Obtain the matching build from the upstream Gyan FFmpeg archive, and verify the SHA-256 in hdr-runtime-lock.json. Do not substitute an arbitrary same-version build. The external build is GPLv3; consult its LICENSE, build README and corresponding source before redistribution. Upstream: https://www.gyan.dev/ffmpeg/builds/ ; source revision: https://github.com/FFmpeg/FFmpeg/commit/db69d06eee . This package does not redistribute that colour binary.
+The validated full archive is https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/ffmpeg-8.1.2-full_build.zip (SHA-256 b8cdefab5f50590a076c27c2b56b0294a0e6154faded28ba1ba05ebc4f801f57). Build/source and executable hashes are recorded in runtime-lock.json / hdr-runtime-lock.json and the package manifest. Gyan static builds are GPLv3; the Private package retains the actual build license and notices. No nonfree build is accepted.
 
-Configure it with Setup, or from a command prompt in the extracted package:
+## Existing settings and diagnostics
 
-    runtime\node.exe control.mjs hdr --file "tools\hdr\bin\ffmpeg.exe"
-    runtime\node.exe control.mjs doctor
+Old hdrFfmpegPath and PT3_HDR_FFMPEG values are ignored by packaged playback, including valid old 7.1.1 paths and nonexistent paths. The normal FFmpeg selection is authoritative. No old colour path has to be copied during an upgrade. Do not edit DB/cache or clear the catalogue to enable HDR. Public should select the single 8.1.2 full directory again if its external path was not carried to the new installation.
 
-The path may be absolute or relative to the package root. It is saved in launcher.json as hdrFfmpegPath. PT3_HDR_FFMPEG explicitly overrides that setting; remove this environment variable to use the saved path. With neither setting the default is tools/hdr/bin/ffmpeg.exe. Restart this package after changing the worker. The hdr command tests the build and a small Vulkan conversion before saving. doctor reports readiness and Vulkan failures; missing HDR tools do not block SDR startup. No automatic Mobius fallback is used.
-
-## Runtime and colour scope
-
-A working Vulkan runtime and GPU driver supporting the libplacebo pipeline are required. Install a current GPU-vendor driver; nominal Vulkan support alone is not a playback guarantee. Diagnose tests actual device initialization. GPU colour conversion is combined with CPU HEVC decode and CPU AVC encode; only one logical JIT session is admitted. CPU/RAM/GPU demand depends on the source. Unsupported devices or missing drivers produce an HDR error rather than a new CPU colour approximation.
-
-The pinned v2-A conversion is BT.2446A tone mapping with perceptual gamut mapping, BT.709 limited output, fixed peak handling and no dynamic Dolby Vision RPU. Only the verified HLG-compatible Dolby Vision profile 8 base-layer conditions are admitted. The nominal HLG peak and SDR white are conversion assumptions, not measurements of the source or display. Unknown Dolby Vision, PQ and Log are not blanket-supported.
-
-## Evidence and limitations
-
-Eight HDR MOVs received good playback feedback in the recording-programme UI. High-rate HDR retains the established 1080p29.97 default. A saved receiver output preference can select shared 1080p59.94 where the validated input gates pass; see AVC-FRAME-RATE-ja.md. Exact JP normative conformance is unconfirmed. Two long high-fps sources have playback/PC evidence but their TV natural EOF remains unconfirmed. Twenty-eight SDR MOV successes remain evidence for their tested output recipe. These are not claims that all camera videos or all receivers work.
-
-Rapid repeated 30-second skips on a DBR may stop picture playback. Root cause is unresolved. Stop playback and reopen the same programme; the tested receiver can resume at its remembered position.
+Diagnose.cmd reports HDR readiness. The browser dashboard displays the same startup result. Restart after changing the normal external FFmpeg installation or GPU driver. control.mjs hdr checks the unified runtime; it no longer selects an independent colour executable. An explicit --file must match the already selected normal FFmpeg.
 
 ## Update and rollback
 
-Stop the old instance, back up application state with its Backup command, and preserve the old ZIP and launcher.json. Extract the RC into a new directory. Import an offline copy with control.mjs import --from OLD_DATA --source-stopped, then Setup using a new local data directory. Preserve the UDN only when replacing the old instance; never run both with that UDN/port. External FFmpeg paths are launcher settings and must be configured in the new installation. Do not clear DB/cache or rescan the entire library to enable HDR.
+Stop the old server and preserve its complete launcher.json, original ZIP and data backup. Extract the new ZIP into another directory, then use the existing offline import/Setup flow with a local data directory. Preserve UDN only when replacing the old server; never run two copies with the same UDN/port. Public uses its normal external FFmpeg Setup selection. Confirm the dashboard HDR readiness before playback. For rollback stop the candidate and use the older ZIP with its saved launcher configuration and pre-update state backup. Keep the newer state separately for diagnosis. Original media is never copied into the state backup.
 
-For rollback stop the RC and use the previous package with the pre-update state backup and its original launcher configuration. Keep the newer state separately for diagnosis; do not rely on older code accepting future schema changes. Original media is never part of the state copy.
+HLG-compatible Dolby Vision profile8 base-layer processing, no RPU or dynamic peak detection, remains the validated colour scope. Other HDR profiles are not automatically admitted. Existing 59.94p compatibility settings and unresolved DBR rapid-skip limitation remain unchanged.

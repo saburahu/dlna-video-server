@@ -1,3 +1,8 @@
+# v0.6.0-rc.3
+
+- Use one validated FFmpeg 8.1.2 full runtime for HDR and native encoding; ignore stale separate HDR paths.
+- Expose startup HDR readiness and actionable errors in the existing browser dashboard. Preserve colour recipe, timestamps and existing playback contracts.
+
 ## 0.6.0-rc.2（実機受け入れ用RC）
 
 - 共通1080p59.94出力と通常クライアント管理UIの受信機出力設定を統合。既定は従来契約。
