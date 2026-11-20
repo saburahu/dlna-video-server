@@ -16,7 +16,9 @@ export function requireHdrColourTool(){const tool=hdrColourTool();let p=checks.g
  */
 export function hdrPipelineArguments(base:string[]){
  const a=[...base],input=a.indexOf('-i'),vf=a.indexOf('-vf'),filter=a[vf+1];assert(input>0&&vf>input&&filter.includes('libplacebo='));assert(a.includes('-copyts'));
- const colour=['-hide_banner','-nostdin','-nostats','-init_hw_device','vulkan=hdr:0','-filter_hw_device','hdr',...a.slice(a.indexOf('-copyts'),input+2),'-map','0:v:0','-an','-sn','-dn','-vf',filter,'-c:v','rawvideo','-pix_fmt','yuv420p','-enc_time_base:v','1/90000','-fps_mode','passthrough','-f','nut','pipe:1'];
+ // FFmpeg selects an available decoder (or software); normalize hardware P010
+ // storage losslessly before the existing decoded-pixel/colour/PTS audits.
+ const colour=['-hide_banner','-nostdin','-nostats','-init_hw_device','vulkan=hdr:0','-filter_hw_device','hdr','-hwaccel','auto',...a.slice(a.indexOf('-copyts'),input+2),'-map','0:v:0','-an','-sn','-dn','-vf','format=yuv420p10le,'+filter,'-c:v','rawvideo','-pix_fmt','yuv420p','-enc_time_base:v','1/90000','-fps_mode','passthrough','-f','nut','pipe:1'];
  // Input-only options are copied to the native audio input, including -ss and
  // explicit -noautorotate. Global copyts retains both inputs' common source origin.
  const audioInput=a.slice(a.indexOf('-copyts')+1,input+2);
