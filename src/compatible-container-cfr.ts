@@ -1,5 +1,5 @@
-import {hdrObservedHighCfr} from './hdr-normalization.js';
-import {resolvedDisplayCadence} from './display-cadence.js';
+import {hdrNormalizationPlan,hdrObservedHighCfr} from './hdr-normalization.js';
+import {headerFrameRate,observedProgressive60Cadence,resolvedDisplayCadence,singleVideo} from './display-cadence.js';
 import {cameraTsInput} from './camera-ts-input.js';
 /** Video cadence eligibility for the measured container/decoder combinations.
  * This does not admit a source, enroll audio, or assert clean decoded pixels.
@@ -26,6 +26,23 @@ export function compatibleContainerCfrInput(p:any):'wmv3-matroska-sd-24'|'h264-m
 export const COMMON_AVC_CFR='common-avc-30000-1001-grid-v2' as const;
 
 /** Select a fixed AVC grid from the source-versioned catalog snapshot. */
-export function commonAvcCadence(probe:any,avc:boolean):typeof COMMON_AVC_CFR|undefined {
- return avc&&(resolvedDisplayCadence(probe)==='low'||hdrObservedHighCfr(probe)||cameraTsInput(probe))?COMMON_AVC_CFR:undefined;
+export function commonAvcCadence(probe:any,avc:boolean,allowHigh=false):typeof COMMON_AVC_CFR|undefined {
+ return avc&&(resolvedDisplayCadence(probe)==='low'||hdrObservedHighCfr(probe)||cameraTsInput(probe)||
+  allowHigh&&avcHighRateEligible(probe))?COMMON_AVC_CFR:undefined;
+}
+
+/** Header-only hint for URL binding and reservation, never sufficient for selection. */
+export function avcHighRateCandidate(probe:any):boolean {
+ if(!String(probe?.format?.format_name).split(',').some(format=>format==='mp4'||format==='matroska'))return false;
+ if(hdrNormalizationPlan(probe)?.temporalConversion)return true;
+ const video=singleVideo(probe),rate=headerFrameRate(video?.r_frame_rate),average=headerFrameRate(video?.avg_frame_rate);
+ return !!video && (rate===60000/1001||rate===60) && average!==undefined && average>=55&&average<=61 &&
+  ['h264','hevc'].includes(video.codec_name)&&video.field_order==='progressive'&&video.pix_fmt==='yuv420p' &&
+  video.color_range==='tv'&&[video.color_space,video.color_primaries,video.color_transfer].every(value=>value==='bt709') &&
+  !video.tags?.rotate&&!video.side_data_list?.some((item:any)=>/display matrix|dovi|mastering display|content light/i.test(item.side_data_type??'')) &&
+  probe.streams.filter((stream:any)=>stream.codec_type==='audio').length===1;
+}
+
+export function avcHighRateEligible(probe:any):boolean {
+ return avcHighRateCandidate(probe)&&observedProgressive60Cadence(probe.displayCadence);
 }

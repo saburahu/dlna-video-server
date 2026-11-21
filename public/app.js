@@ -42,7 +42,7 @@ refreshPcr(true).catch(()=>{});setInterval(()=>{if($('#pcr').classList.contains(
 function avcOutputForm(row){
  if(!row)return '<p>この受信機の出力契約は従来どおりです。</p>';
  const high=row.configuredMode==='prefer-5994';
- return `<form class="avcRateForm" data-id="${esc(row.id)}" data-revision="${esc(row.revision)}"><label>高fps動画の出力 <select name="mode"><option value="established" ${high?'':'selected'}>従来出力（既定）</option><option value="prefer-5994" ${high?'selected':''} ${row.eligible?'':'disabled'}>1080p59.94を優先（互換性）</option></select></label> <button ${row.eligible||high?'':'disabled'}>保存</button><p>${row.eligible?(high?(row.effectiveMode==='prefer-5994'?'保存済みの互換出力を使用できます。':'受信機情報が変わっています。再保存して確認するか、従来出力に戻してください。'):'従来出力を使用します。'):'受信機の再確認が必要です。端末で番組一覧を開き、この一覧を更新してください。保存済みの設定は従来出力へ戻せます。'}</p></form>`;
+ return `<form class="avcRateForm" data-id="${esc(row.id)}" data-revision="${esc(row.revision)}"><label>高fps動画の出力 <select name="mode"><option value="prefer-5994" ${high?'selected':''}>入力に合わせる（既定）</option><option value="established" ${high?'':'selected'}>従来出力に固定</option></select></label> <button ${row.eligible||row.configured?'':'disabled'}>保存</button><p>${row.eligible?(high?(row.effectiveMode==='prefer-5994'?'適格な高fps入力は1080p59.94で出力します。':'受信機の確認情報が変わりました。既定の設定を保存し直せます。'):'従来出力を使用します。'):'受信機の再確認が必要です。端末で番組一覧を開き、この一覧を更新してください。'}</p></form>`;
 }
 async function refreshClients(){
  const [{clients},output]=await Promise.all([api('/api/clients'),api('/api/clients/avc-frame-rate')]);

@@ -10,8 +10,10 @@ test('ordinary launcher serves clients output UI/API with origin guard, persiste
  assert.match(await fetch(base+'/').then(r=>r.text()),/クライアントと出力設定/);assert.match(await fetch(base+'/app.js').then(r=>r.text()),/avc-frame-rate/);
  const body=JSON.stringify({...before.clients[0],mode:'established'}),post=(origin?:string)=>fetch(base+route,{method:'POST',headers:{'content-type':'application/json','X-PT3-Management':'1',...(origin?{origin}:{})},body});
  assert.equal((await post('http://unrelated.invalid')).status,403);assert.equal((await fetch(base+route,{method:'PUT'})).status,403);assert.equal(JSON.parse(await fs.readFile(file,'utf8')).avcFrameRates.length,1);
- assert.equal((await post(base)).status,200);const saved=JSON.parse(await fs.readFile(file,'utf8'));assert.deepEqual(saved,{...original,avcFrameRates:[]});assert.equal((await post(base)).status,409,'stale form cannot rewrite policy');
- await stop();await start();const after=await fetch(base+route).then(r=>r.json());assert.equal(after.clients.length,0);assert.equal((await fetch(base+'/api/status').then(r=>r.json())).settings.udn,udn);
+ assert.equal((await post(base)).status,200);const saved=JSON.parse(await fs.readFile(file,'utf8'));assert.equal(saved.avcFrameRates[0].mode,'established');assert.deepEqual({...saved,avcFrameRates:[]},{...original,avcFrameRates:[]});assert.equal((await post(base)).status,409,'stale form cannot rewrite policy');
+ await stop();await start();const after=await fetch(base+route).then(r=>r.json());assert.equal(after.clients[0].configuredMode,'established');assert.equal((await fetch(base+'/api/status').then(r=>r.json())).settings.udn,udn);
+ assert.equal((await fetch(base+route,{method:'POST',headers:{'content-type':'application/json','X-PT3-Management':'1',origin:base},body:JSON.stringify({...after.clients[0],mode:'prefer-5994'})})).status,200);
+ assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),{...original,avcFrameRates:[]});
 });
 
 

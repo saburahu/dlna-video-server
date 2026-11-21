@@ -6,6 +6,21 @@ import {JitRequestQueue} from '../src/jit-request-queue.js';
 
 function response(){const events=new EventEmitter();const r=Object.assign(events,{destroyed:false,destroy(){this.destroyed=true;events.emit('close');return this;}});return r as unknown as ServerResponse;}
 
+test('exclusive playback prevents overlap with either order of standard requests and through replacement cleanup',async()=>{
+ const q=new JitRequestQueue(),statuses:number[]=[];
+ const rejected=()=>Object.assign(response(),{writeHead(status:number){statuses.push(status);return this;},end(){}});
+ const standard=q.begin('std',1,'std',response())!;await standard.ready();
+ assert.equal(q.begin('high',2,'busy',rejected(),1),undefined);
+ standard.finish();
+ const high=q.begin('high',3,'high',response(),1)!;await high.ready();
+ assert.equal(q.begin('std',4,'busy',rejected()),undefined);
+ const replacement=q.begin('high',5,'replacement',response())!,ready=replacement.ready();
+ assert.equal(q.begin('std',6,'busy',rejected()),undefined);
+ high.finish();await ready;
+ const other=q.begin('std',7,'other',response())!;await other.ready();other.finish();replacement.finish();
+ assert.deepEqual(statuses,[409,409,409]);
+});
+
 test('latest request waits for delayed cleanup; superseded waiters cannot claim or clear its slot',async()=>{
  const q=new JitRequestQueue(),a=q.begin('client',1,'a',response())!;await a.ready();
  const b=q.begin('client',2,'b',response())!,waitingB=assert.rejects(b.ready(),/superseded/);

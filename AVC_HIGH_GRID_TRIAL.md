@@ -20,4 +20,4 @@ Exact 60/1 input is sampled by presentation time to 60000/1001 without speed/pit
 
 ## Normal management integration
 
-The old isolated DI experiment above is preserved for reproduction. Ordinary server use now reuses the existing Clients UI and a currently bound receiver output preference, defaulting to the established contract. See AVC_FRAME_RATE_SETTINGS.md for activation, scope, consistency checks and restoration. This does not turn the historical experiment into normative certification or automatically enable any model/family.
+The isolated experiment is preserved for reproduction. The ordinary common JP AVC contract now selects the output grid from eligible input cadence, with the established output available as a Clients override. See AVC_FRAME_RATE_SETTINGS.md for the current policy, endpoint checks and migration. The historical trial remains compatibility evidence for the tested receiver and conditions.

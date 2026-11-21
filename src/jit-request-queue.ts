@@ -8,7 +8,7 @@ export interface JitRequestLease {
   check:()=>void;
   finish:()=>void;
 }
-interface Slot {order:number;id:string;res:ServerResponse;controller:AbortController;done:Promise<void>}
+interface Slot {order:number;id:string;res:ServerResponse;controller:AbortController;done:Promise<void>;limit:1|2}
 
 /** Latest HTTP request wins; cleanup is a barrier, not a fixed delay.
  * Order must be allocated at arrival, before any asynchronous client lookup.
@@ -31,14 +31,16 @@ export class JitRequestQueue {
     }
     // Reserve before asynchronous preparation. Replacement inherits its client's
     // reservation, including the entire old-executor cleanup barrier.
-    if(!this.slots.has(key)&&this.slots.size>=limit){
+    const previous=this.slots.get(key);
+    const otherSlots=[...this.slots.values()].filter(slot=>slot!==previous);
+    if(otherSlots.length>=limit||otherSlots.some(slot=>slot.limit===1)){
       this.trace('JIT_CAPACITY_BUSY',{key,requestId:id,limit,...this.status()});
       res.writeHead(409,{'Content-Length':0,'Retry-After':'1'});res.end();return;
     }
     this.orders.set(key,order);
-    const previous=this.slots.get(key),controller=new AbortController();
+    const controller=new AbortController();
     let release!:()=>void,finished=false;
-    const slot:Slot={order,id,res,controller,done:new Promise<void>(r=>release=r)};
+    const slot:Slot={order,id,res,controller,done:new Promise<void>(r=>release=r),limit:previous?.limit===1?1:limit};
     const close=()=>controller.abort(new Error('HTTP request disconnected'));
     res.once('close',close);if(res.destroyed)close();
     this.slots.set(key,slot);
@@ -54,7 +56,7 @@ export class JitRequestQueue {
         throw new Error('JIT request superseded or disconnected');
     };
     return {generation:order,requestId:id,signal:controller.signal,check,
-      ready:async()=>{await previous?.done;this.trace('REQUEST_CLEANUP_COMPLETE',{key,generation:order,requestId:id,previousRequestId:previous?.id,seconds:(performance.now()-cancelAt)/1000});check();},
+      ready:async()=>{await previous?.done;check();slot.limit=limit;this.trace('REQUEST_CLEANUP_COMPLETE',{key,generation:order,requestId:id,previousRequestId:previous?.id,seconds:(performance.now()-cancelAt)/1000});},
       finish:()=>{if(finished)return;finished=true;res.off('close',close);if(this.slots.get(key)===slot)this.slots.delete(key);release();this.trace('REQUEST_RELEASED',{key,generation:order,requestId:id,...this.status()});}
     };
   }

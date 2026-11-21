@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {displayGeometry} from './display-geometry.js';
 import {execute,ffmpeg} from './prepare-executor.js';
 import {requireHdrColourTool} from './hdr-jit-pipeline.js';
+import {observedProgressive60Cadence} from './display-cadence.js';
 
 export interface HdrNormalizationPlan {
  version:'hlg1000-sdr100-mobius-v1'|'hlg1000-sdr203-bt2446a-v2a';
@@ -61,4 +62,6 @@ export class HdrDecodedAudit {
 }
 
 /** Opening evidence only. Normal later low-fps variation stays on the same output grid. */
-export function hdrObservedHighCfr(probe:any){const plan=hdrNormalizationPlan(probe),e=probe?.displayCadence;if(!plan?.temporalConversion||e?.version!==1||e.failure||e.cadence!=='high'||e.timing!=='dense'||e.frames<90||e.frames>96||!(e.spanSeconds>=1&&e.spanSeconds<=4))return false;const a=e.intervals?.approximate;return !!a&&a['60']>=e.frames-3&&!a['50']&&!a['120']&&e.intervals.dense>=e.frames-3&&e.intervals.longestDenseRun>=80;}
+export function hdrObservedHighCfr(probe:any){
+ return !!hdrNormalizationPlan(probe)?.temporalConversion&&observedProgressive60Cadence(probe.displayCadence);
+}

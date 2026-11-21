@@ -3,14 +3,14 @@ import {jitPlaybackProbe} from './mov-audio-selection.js';
 import {inspectMovDisplayHeader} from './mov-display-header.js';
 import {audioCopyPlan,audioCopyRequest,AUDIO_COPY_PROFILE,AUDIO_COPY_PROTOCOL,type AudioCopyPlan} from './audio-copy-plan.js';
 import {createAudioCopyRuntime} from './audio-copy-runtime.js';
-import {hdrNormalizationPlan,hdrObservedHighCfr} from './hdr-normalization.js';
+import {hdrNormalizationPlan} from './hdr-normalization.js';
 import {inputFacts,movInputIssue,movGeometryPlan} from './input-facts.js';
 import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
 import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
 import {MPEG2_TEMPORAL_FIELDS_POLICY,mpeg2CadenceReady,mpeg2FieldSelection,mpeg2InputDiagnostics,mpeg2InputEligibility,mpeg2TemporalFieldsPolicy,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
-import {commonAvcCadence,COMMON_AVC_CFR} from './compatible-container-cfr.js';
+import {avcHighRateCandidate,avcHighRateEligible,commonAvcCadence,COMMON_AVC_CFR} from './compatible-container-cfr.js';
 import {cameraTsClassification,cameraTsFilename,cameraTsInput,cameraTsPlaybackProbe} from './camera-ts-input.js';
 import {cadenceCandidate,resolvedDisplayCadence,type DisplayCadenceEvidence} from './display-cadence.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
@@ -144,16 +144,26 @@ interface Dependencies {
   resolveSeek:typeof resolveJitSeek;
 }
 
-/** Adapt the established runtime contract only inside an explicitly isolated deployment.
- * Never inferred from model/UDN/source identity, nor persisted as normative proof. */
-export function avc5994CompatibilityInput(config:Parameters<typeof createJitServer>[0], runtime:Parameters<typeof createJitServer>[1], enabled=false,authorization?:ReceiverAvcFrameRate){
- if(!enabled||!runtime||config.receiverCfr!==COMMON_AVC_CFR||config.dualAudio||config.experimentalClock||(!runtime.clientTrial&&!authorization)||!hdrObservedHighCfr(runtime.probe))return {config,runtime};
- const reference=structuredClone(runtime.reference),profile=reference.policy.profiles.find(p=>p.id===reference.targetProfile);
- if(!profile||profile.id!=='legacy-jp-observed'||profile.video.value.level!==40||profile.transport.value.profileName!=='AVC_TS_JP_AAC_T')return {config,runtime};
- profile.video.value.level=42;profile.video.value.timing.id='compatibility-main42-5994';profile.video.value.timing.constraint.maxMBPS=522240;
+function avc5994Profile(profile:ShadowPolicy['profiles'][number]|undefined,probe:any,receiverCfr:unknown,dualAudio:unknown,clock:unknown){
+ if(!profile||profile.id!=='legacy-jp-observed'||profile.video.value.level!==40||profile.transport.value.profileName!=='AVC_TS_JP_AAC_T'||
+    receiverCfr!==COMMON_AVC_CFR||dualAudio||clock||!avcHighRateEligible(probe))return;
+ const high=structuredClone(profile);
+ high.video.value.level=42;
+ high.video.value.timing.id='compatibility-main42-5994';
+ high.video.value.timing.constraint.maxMBPS=522240;
+ return high;
+}
+
+/** Adapt the existing AVC contract for the high-rate grid. JP conformance is unconfirmed. */
+export function avc5994CompatibilityInput(config:Parameters<typeof createJitServer>[0], runtime:Parameters<typeof createJitServer>[1], enabled=false,authorization?:ReceiverAvcFrameRate,bound=!!authorization){
+ if(!enabled||!runtime||(!runtime.clientTrial&&!bound))return {config,runtime};
+ const original=runtime.reference;
+ const profile=avc5994Profile(original.policy.profiles.find(p=>p.id===original.targetProfile),runtime.probe,config.receiverCfr,config.dualAudio,config.experimentalClock);
+ if(!profile)return {config,runtime};
+ const reference={...original,policy:{...original.policy,profiles:original.policy.profiles.map(value=>value.id===profile.id?profile:value)}};
  const cap=reference.capabilitySnapshot;
  const clientTrial=runtime.clientTrial??{version:'jit-client-trial-v1' as const,enabled:true,deviceId:cap.deviceId,sinkHash:cap.sinkHash,targetProfile:reference.targetProfile,recipeFingerprint:'',containers:['mp4','matroska'],reference:''};
- return {config:{...config,avcFrameRate:'60000/1001' as const},runtime:{...runtime,reference,clientTrial:{...clientTrial,containers:clientTrial.containers.filter(c=>['mp4','matroska'].includes(c)),recipeFingerprint:jitRecipeFingerprint(profile),automaticEvidence:undefined,reference:'Explicit JP1080p59.94 compatibility selection; normative conformance unconfirmed'},...(authorization?{avcFrameRateAuthorization:authorization}:{}),avcOutputExperiment:authorization?'receiver-compatibility' as const:'legacy-jp-lan' as const}};
+ return {config:{...config,avcFrameRate:'60000/1001' as const},runtime:{...runtime,reference,clientTrial:{...clientTrial,containers:clientTrial.containers.filter(c=>['mp4','matroska'].includes(c)),recipeFingerprint:jitRecipeFingerprint(profile),automaticEvidence:undefined,reference:'JP 1080p59.94 compatibility; normative conformance unconfirmed'},...(authorization?{avcFrameRateAuthorization:authorization}:{}),avcOutputExperiment:bound?'receiver-compatibility' as const:'legacy-jp-lan' as const}};
 }
 
 /** Opt-in sources only. Runtime objects are client/resource scoped, never a global transcoder. */
@@ -222,7 +232,11 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
   const mpeg2Settings=createMpeg2TrialSettings(path.join(directory,'jit.json'),mpeg2Peers,deps.capability,()=>preparing.size>0||[...sessions.values()].some(s=>s.runtime?.status().active||s.runtime?.status().executors));
   function resourceBinding(p:ExperimentalJitPolicy,cap:CapabilitySnapshot,entry:ExperimentalEntry,mpeg2:boolean,correction:ReturnType<typeof commonAvcCadence>,dual:ReturnType<typeof selectDualAudio>['plan']){
     const avc=avcState(p,cap);
-    const baseBinding=!mpeg2&&(deps.avc5994Compatibility||avc.configured)?snapshotHash(JSON.stringify({base:p._admission?.binding,compatibility:deps.avc5994Compatibility?'jp-1080p5994-v1':avc.revision})):p._admission?.binding;
+    const highCandidate=avcHighRateCandidate(entry.lightweightProbe);
+    const baseBinding=!mpeg2&&(deps.avc5994Compatibility||avc.configured||avc.enabled&&highCandidate)?snapshotHash(JSON.stringify({
+      base:p._admission?.binding,compatibility:deps.avc5994Compatibility?'jp-1080p5994-v1':avc.revision,
+      ...(avc.enabled&&highCandidate?{outputSelection:'input-cadence-5994-v1'}:{})
+    })):p._admission?.binding;
     const binding=wmaInputBinding(baseBinding,scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,entry.lightweightProbe));
     if(!mpeg2&&cameraTsInput(entry.lightweightProbe)){
       return snapshotHash(JSON.stringify({version:'camera-ts-avc-v1',binding,
@@ -267,7 +281,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
       v.maxDpbFrames < 1 || v.maxBitrate < 10e6 || v.maxCpbBits < 10e6 || t.framing !== 'jp-content-packet' || t.seek !== 'time' || t.profileName !== 'AVC_TS_JP_AAC_T')) return;
     if (!trial&&!parseSinkProtocolInfo(cap.sink).some(s=>s.protocol==='http-get'&&s.mime===profile.transport.value.mime&&s.profileName===profile.transport.value.profileName)) return;
     if (!trial&&!p.policy.observations.some(o => o.deviceId === cap.deviceId && o.sinkHash === cap.sinkHash && o.observation.profileId === p.targetProfile && o.observation.outcome === 'success' && o.observation.framing === 'jp-content-packet')) return;
-    const correction=commonAvcCadence(entry.lightweightProbe,!isMpeg2JitTarget(profile));
+    const correction=commonAvcCadence(entry.lightweightProbe,!isMpeg2JitTarget(profile),avcState(p,cap).enabled);
     const resourceDual=selectDualAudio(p.dualAudioPermissions,cap,entry.lightweightProbe,p.targetProfile,isMpeg2JitTarget(profile),!!p._admission?.binding,entry.fingerprint,correction,mpeg2Trial.dualAudio);
     if(isMpeg2JitTarget(profile)&&mpeg2ColorPlan(entry.lightweightProbe)&&
       entry.lightweightProbe.streams.filter((s:any)=>s.codec_type==='audio').length===2&&!resourceDual.plan){
@@ -372,8 +386,9 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
         if(req.headers['timeseekrange.dlna.org']){try{parseTimeSeek(String(req.headers['timeseekrange.dlna.org']),resource(entry,remote,p)!.durationSeconds);}catch(e){const status=timeSeekErrorStatus(e);trace('EXPERIMENTAL_JIT_SEEK_REJECTED',{status,reason:String(e)});res.writeHead(status,{'Content-Length':0,'Cache-Control':'no-store'});res.end();return;}}
         if(req.method==='GET'){
-          const configuredAvc=Array.isArray(p.avcFrameRates)&&p.avcFrameRates.some(r=>r?.mode==='prefer-5994');
-          const limit=deps.avc5994Compatibility||configuredAvc?1:p.maxConcurrentSessions??2;
+          const cap=p.capabilities.find(c=>normalizedIp(c.remoteIp)===remote);
+          const highCandidate=avcState(p,cap).enabled&&avcHighRateCandidate(entry.lightweightProbe);
+          const limit=deps.avc5994Compatibility||highCandidate?1:p.maxConcurrentSessions??2;
           assert.ok(limit===1||limit===2,'JIT maxConcurrentSessions must be 1 or 2');
           lease=requests.begin(remote,generation,requestId,res,limit);if(!lease)return;
           await lease.ready();
@@ -438,7 +453,9 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           assert.ok(actual&&JSON.stringify(actual.execution.transport)===JSON.stringify(p.policy.profiles.find(v=>v.id===p.targetProfile)!.transport.value), 'Advertised target cannot execute');
           stage('CATALOG_DECISION_CONFIRMED',{strategy:actual.execution.strategy,transforms:actual.execution.transforms,targetProfile:p.targetProfile,verification:actual.verification});
         }
-        const receiverCfr=commonAvcCadence(playbackProbe,!isMpeg2JitTarget(selected.profile));
+        const authorization=avcState(p,cap);
+        if(authorization.enabled&&avcHighRateEligible(playbackProbe))assert.equal(cap.implementation?.fingerprint,selected.capability.implementation?.fingerprint,'Current AVC endpoint differs from the Browse binding');
+        const receiverCfr=commonAvcCadence(playbackProbe,!isMpeg2JitTarget(selected.profile),authorization.enabled);
         const dual=selectDualAudio(p.dualAudioPermissions,cap,inspected.probe,p.targetProfile,isMpeg2JitTarget(selected.profile),!!p._admission?.binding,entry.fingerprint,receiverCfr,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').dualAudio);
         assert.equal(resourceBinding(p,cap,{...entry,lightweightProbe:playbackProbe},isMpeg2JitTarget(selected.profile),receiverCfr,dual.plan),advertised.clientBinding,'Receiver audio/CFR admission changed between Browse and GET');
         stage('WMA_INPUT_SELECTION',{scoped:!!scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,inspected.probe),automaticInputPolicy:p.automaticClients?.wmaInputs,technicalAdmission:automaticWmaProInput(inspected.probe,cap,p.targetProfile,p.automaticClients?.wmaInputs,p.wmaInputPermissions,entry.fingerprint,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').wmaProInput),clock:'unchanged existing conversion; input permission does not enable common PCM/index clock'});
@@ -455,17 +472,17 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         check();
         stage('TIMING_POLICY',{...chosen,requestMethod:req.method,selectionFinal:req.method==='GET',requestedMode:timingMode,selectedPolicy:mpeg2?'mpeg2-receiver-cfr-v1':chosen.clock?'quantized-evidence-v1':'original',sourceFingerprint:entry.fingerprint,unknowns:mpeg2?'Separate provisional MPEG-2 CFR target; receiver live JIT/seek unconfirmed':'Inferred reconstruction; unchanged target level and audio clock'});
         if(res.destroyed)return;
-        const highGrid=(!!deps.avc5994Compatibility||avcState(p,cap).enabled)&&receiverCfr===COMMON_AVC_CFR&&!dual.plan&&!chosen.clock&&(avcState(p,cap).enabled||!!matchingJitTrial(p.clientTrials,cap,p.policy.profiles.find(v=>v.id===p.targetProfile)!))&&hdrObservedHighCfr(playbackProbe)&&p.targetProfile==='legacy-jp-observed';
-        stage('AVC_OUTPUT_CONTRACT',{requestMethod:req.method,configured:avcState(p,cap).configured,reason:avcState(p,cap).reason,rate:highGrid?'60000/1001':'established-contract',normativeConformance:highGrid?'unconfirmed JP compatibility condition':'existing contract'});
+        const trial=matchingJitTrial(p.clientTrials,cap,target);
+        const highProfile=(authorization.enabled||deps.avc5994Compatibility&&trial)&&avc5994Profile(target,playbackProbe,receiverCfr,dual.plan,chosen.clock);
+        stage('AVC_OUTPUT_CONTRACT',{requestMethod:req.method,configured:authorization.configured,reason:authorization.reason,rate:highProfile?'60000/1001':'established-contract',normativeConformance:highProfile?'unconfirmed JP compatibility condition':'existing contract'});
         if (req.method === 'HEAD') {
           const duration = Number(inspected.probe.format.duration), h = req.headers['timeseekrange.dlna.org'];
           const range = h ? parseTimeSeek(String(h), duration) : { start: 0, end: duration };
           let actual = 0;
           if (range.start > 0) {
-            const timing = p.policy.profiles.find(v => v.id === p.targetProfile)!.video.value.timing;
-
-            const minimum = minimumRemovalTicks(highGrid?{...timing.constraint,maxMBPS:522240}:timing.constraint).minimumTicks;
-            const seek = mpeg2 ? mpeg2Seek(range.start) : await deps.resolveSeek(entry.fingerprint.path, await deps.checkpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(highGrid?{timing,rate:'60000/1001'}:chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock,preparationSignal(),Math.min(duration,range.start+3)), range.start,preparationSignal());
+            const seekTiming=highProfile?highProfile.video.value.timing:timing;
+            const minimum = minimumRemovalTicks(seekTiming.constraint).minimumTicks;
+            const seek = mpeg2 ? mpeg2Seek(range.start) : await deps.resolveSeek(entry.fingerprint.path, await deps.checkpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(highProfile?{timing:seekTiming,avcFrameRate:'60000/1001'}:chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock,preparationSignal(),Math.min(duration,range.start+3)), range.start,preparationSignal());
             actual = Math.min(seek.firstVideoTicks, seek.audioTrimTicks - 1920) / 90000;
           }
           check();res.writeHead(200, { 'Content-Type': 'video/vnd.dlna.mpeg-tts', 'Accept-Ranges': 'none', 'contentFeatures.dlna.org': mpeg2?MPEG2_JIT_FEATURES:JIT_FEATURES, 'transferMode.dlna.org': 'Streaming', 'TimeSeekRange.dlna.org': `npt=${Math.max(0, actual).toFixed(6)}-${(range.end ?? duration).toFixed(6)}/${duration.toFixed(6)}` }); res.end(); return;
@@ -474,7 +491,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         preparing.add(remote);
         let runtime: Runtime;
         try {
-          const key = snapshotHash(JSON.stringify({ fingerprint: entry.fingerprint, policy: p.policy, target: p.targetProfile, avc5994Compatibility:!!deps.avc5994Compatibility, avcOutputRevision:avcState(p,cap).revision, deviceId:cap.deviceId,controlUrl:cap.controlUrl, receiverCfr, ...(fieldTrial?{mpeg2FieldMode:productFields?MPEG2_TEMPORAL_FIELDS_POLICY:'loopback-trial'}:{}), dualAudio:dual.plan, clientTrial:matchingJitTrial(p.clientTrials,cap,p.policy.profiles.find(v=>v.id===p.targetProfile)!), sinkHash: cap.sinkHash,...(timingMode!=='original'?{timingChoice:{key:chosen.key,clock:chosen.clock}}:{}) }));
+          const key = snapshotHash(JSON.stringify({ fingerprint: entry.fingerprint, policy: p.policy, target: p.targetProfile, avc5994Compatibility:!!deps.avc5994Compatibility, avcOutputRevision:authorization.revision, avcFrameRate:highProfile?'60000/1001':undefined, deviceId:cap.deviceId,controlUrl:cap.controlUrl, receiverCfr, ...(fieldTrial?{mpeg2FieldMode:productFields?MPEG2_TEMPORAL_FIELDS_POLICY:'loopback-trial'}:{}), dualAudio:dual.plan, clientTrial:trial, sinkHash: cap.sinkHash,...(timingMode!=='original'?{timingChoice:{key:chosen.key,clock:chosen.clock}}:{}) }));
           for (const [id, old] of sessions) {
             if (id.startsWith(remote + '/') && (id !== sessionId || old.key !== key)) { await old.runtime.stop(); sessions.delete(id); }
             else if (!requests.has(id.slice(0,id.indexOf('/'))) && !old.runtime.status().active && id !== sessionId) sessions.delete(id);
@@ -485,7 +502,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
             const sourceConfig:Parameters<typeof createJitServer>[0]={ source: entry.fingerprint.path, reference: '', address: '127.0.0.1', port: 19090, seconds: 150, durationMode:'source', startupSeconds: 2.2, timeSeek: true, logDirectory: path.join(directory, 'jit-logs',snapshotHash(sessionId)), audioCacheDirectory:path.join(directory,'jit-logs','audio-end-cache'),...(dual.plan?{dualAudio:dual.plan}:{}),...(receiverCfr?{receiverCfr}:{}),...(chosen.clock?{experimentalClock:chosen.clock,encoderNominalRate:chosen.encoderNominalRate}:{}) };const sourceRuntime:Parameters<typeof createJitServer>[1]={
               ...(fieldTrial?(productFields?{mpeg2TemporalFields:MPEG2_TEMPORAL_FIELDS_POLICY}:{mpeg2FieldTrial:true as const}):{}),
               ...(dual.permission&&dual.plan?{dualAudioPermission:dual.permission}:{}),
-              clientTrial:matchingJitTrial(p.clientTrials,cap,p.policy.profiles.find(v=>v.id===p.targetProfile)!),
+              clientTrial:trial,
               ...(advertised.clientBinding?{device,acquireCapability:async(d:RegisteredDmp,signal:AbortSignal)=>{
                 const current=await deps.capability(d,signal);
                 assert.ok(current.deviceId===cap.deviceId&&current.sinkHash===cap.sinkHash&&current.controlUrl===cap.controlUrl&&current.implementation?.fingerprint===cap.implementation?.fingerprint,'Automatic runtime binding changed');
@@ -495,7 +512,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
               reference: { sourceFingerprint: entry.fingerprint, policy: p.policy, targetProfile: p.targetProfile, capabilitySnapshot: cap }, probe: playbackProbe,
               timingAuthorization:chosen.clock?chosen:undefined,
               trace: (category, detail) => {trace(category, { sourceId: entry.objectId, client: remote, detail });if(category==='TIMING_MODEL_ERROR'&&chosen.clock)void rejectJitTiming(directory,chosen,JSON.stringify(detail)).catch(e=>trace('TIMING_CACHE_ERROR',{error:String(e)}));}
-            };const authorization=avcState(p,cap);const chosenInput=avc5994CompatibilityInput(sourceConfig,sourceRuntime,authorization.enabled,authorization.record);stage('AVC_OUTPUT_SELECTION',{configured:authorization.configured,reason:authorization.reason,outputRate:chosenInput.config.avcFrameRate??'established-contract',normativeConformance:'unconfirmed for 1080p59.94 compatibility output'});runtime=await deps.createRuntime(chosenInput.config,chosenInput.runtime);
+            };const chosenInput=avc5994CompatibilityInput(sourceConfig,sourceRuntime,authorization.enabled,authorization.record,authorization.enabled);stage('AVC_OUTPUT_SELECTION',{configured:authorization.configured,reason:authorization.reason,outputRate:chosenInput.config.avcFrameRate??'established-contract',normativeConformance:'unconfirmed for 1080p59.94 compatibility output'});runtime=await deps.createRuntime(chosenInput.config,chosenInput.runtime);
             sessions.set(sessionId, { key, runtime });
           }
         } finally { preparing.delete(remote); }

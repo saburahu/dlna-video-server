@@ -81,6 +81,16 @@ export function resolvedDisplayCadence(probe: any): DisplayCadence {
   return 'unknown';
 }
 
+/** Bounded opening evidence, with the existing per-frame streaming audit still required. */
+export function observedProgressive60Cadence(e?: DisplayCadenceEvidence): boolean {
+  if (e?.version !== 1 || e.failure || e.cadence !== 'high' || e.timing !== 'dense' ||
+      e.frames < 90 || e.frames > 96 || !(e.spanSeconds >= 1 && e.spanSeconds <= 4)) return false;
+  const intervals = e.intervals;
+  return !!intervals?.approximate && (intervals.approximate['60'] ?? 0) >= e.frames - 3 &&
+    !intervals.approximate['50'] && !intervals.approximate['120'] &&
+    intervals.dense >= e.frames - 3 && intervals.longestDenseRun >= 80;
+}
+
 /** Inspect decoded presentation times. Pixel equality carries no timing evidence. */
 export function classifyDisplayCadence(frames: readonly {pts: number; progressive: boolean}[]): DisplayCadenceEvidence {
   const spanSeconds = frames.length > 1 ? frames.at(-1)!.pts - frames[0].pts : 0;

@@ -1,11 +1,31 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {classifyDisplayCadence, needsCadenceRefresh} from '../src/display-cadence.js';
-import {COMMON_AVC_CFR, commonAvcCadence} from '../src/compatible-container-cfr.js';
+import {avcHighRateCandidate,avcHighRateEligible,COMMON_AVC_CFR,commonAvcCadence} from '../src/compatible-container-cfr.js';
 import {jitArguments} from '../src/jit-stream.js';
 import {mpeg2FieldSelection,mpeg2TemporalFieldsPolicy} from '../src/mpeg2-input-scope.js';
 import {AutomaticCfrInputAudit} from '../src/receiver-playback-profile.js';
 import {mpeg2FieldTrialArguments,mpeg2JitArguments,mpeg2Seek} from '../src/mpeg2-jit-target.js';
+
+test('known progressive SDR uses the high AVC grid only with bounded decoded cadence',()=>{
+  for(const [rate,fps] of [['60000/1001',60000/1001],['60/1',60],['30000/1001',30000/1001],['30/1',30],['50/1',50],['240/1',240]] as const){
+    const video={codec_type:'video',codec_name:'h264',field_order:'progressive',pix_fmt:'yuv420p',color_range:'tv',color_space:'bt709',color_primaries:'bt709',color_transfer:'bt709',r_frame_rate:rate,avg_frame_rate:rate};
+    const probe={format:{format_name:'mov,mp4'},streams:[video,{codec_type:'audio'}]};
+    const high=rate==='60000/1001'||rate==='60/1';
+    assert.equal(avcHighRateCandidate(probe),high);
+    assert.equal(avcHighRateEligible(probe),false);
+    const observed={...probe,displayCadence:classifyDisplayCadence(Array.from({length:96},(_,i)=>({pts:i/fps,progressive:true})))};
+    assert.equal(avcHighRateEligible(observed),high);
+    if(!high)continue;
+    assert.equal(commonAvcCadence(observed,true,true),COMMON_AVC_CFR);
+    assert.equal(commonAvcCadence(observed,true),undefined);
+    assert.equal(commonAvcCadence(observed,false,true),undefined);
+    assert(!avcHighRateEligible({...observed,displayCadence:{...observed.displayCadence,failure:'timeout'}}));
+    for(const delta of [{field_order:'tt'},{color_transfer:'unknown'},{pix_fmt:'yuv422p'}]){
+      assert(!avcHighRateEligible({...observed,streams:[{...video,...delta},probe.streams[1]]}));
+    }
+  }
+});
 
 test('MPEG-2 temporal policy defaults on and fails closed for invalid settings',()=>{
   assert.deepEqual(mpeg2TemporalFieldsPolicy(undefined),{enabled:true,reason:'default'});
