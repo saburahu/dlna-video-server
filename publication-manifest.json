@@ -100,6 +100,7 @@
     "packaging/release-notes/0.6.0-rc.1.md",
     "packaging/release-notes/0.6.0-rc.2.md",
     "packaging/release-notes/0.6.0-rc.3.md",
+    "packaging/release-notes/0.6.0-rc.4.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/runtime-files.mjs",
@@ -129,6 +130,7 @@
     "src/avc-picture-trial.ts",
     "src/cadence-normalization.ts",
     "src/cadence-plan.ts",
+    "src/camera-ts-input.ts",
     "src/captured-mpeg2-trial.ts",
     "src/catalog-background.ts",
     "src/catalog-jit-candidate.ts",
@@ -497,14 +499,14 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "a33d4bb50fbf3f1e85f8798a8a3d26435f5787ada72f1aaff5c7f77a7c407edc"
+      "sha256": "6ad2dd1ae84f1119617bdb6b8e4602ad93373432a81aa5b4c4b5228553c717c5"
     },
     "CHANGELOG.md": {
       "models": [
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "1382422499bc9e17209246cdad4dd585a629881e33f520c69c80b7fb81641f02"
+      "sha256": "90abee76fdaf6d2622f92172ae3c554b997166adec7dca0b77d56b904f65301f"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [

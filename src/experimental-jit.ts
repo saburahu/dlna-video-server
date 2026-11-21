@@ -11,6 +11,7 @@ import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
 import {MPEG2_TEMPORAL_FIELDS_POLICY,mpeg2CadenceReady,mpeg2FieldSelection,mpeg2InputDiagnostics,mpeg2InputEligibility,mpeg2TemporalFieldsPolicy,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
 import {commonAvcCadence,COMMON_AVC_CFR} from './compatible-container-cfr.js';
+import {cameraTsClassification,cameraTsFilename,cameraTsInput,cameraTsPlaybackProbe} from './camera-ts-input.js';
 import {cadenceCandidate,resolvedDisplayCadence,type DisplayCadenceEvidence} from './display-cadence.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
 import type {ReceiverH264AviCfrTrial} from './receiver-h264-avi-cfr-trial.js';
@@ -89,6 +90,10 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
   const refreshFacts=cacheHit&&/\.mov$/i.test(fingerprint.path)&&cached!.probe.inputFacts?.version!==1;
   const probe=cacheHit&&!refreshFacts?cached!.probe:JSON.parse((await execute(ffprobe(), ['-v', 'error', '-probesize','4194304','-analyzeduration','2000000', '-show_streams', '-show_format', '-of', 'json', fingerprint.path], { windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024,signal })).stdout);
   let headerProbe=false;
+  if(cameraTsFilename(fingerprint.path)&&!probe.cameraTsClassification){
+    probe.cameraTsClassification=await cameraTsClassification(fingerprint);
+    headerProbe=true;
+  }
   if(probe.streams?.some((s:any)=>s.codec_type==='video'&&s.codec_name==='hevc'&&!s.field_order)&&!probe.inputPictureStructureEvidence){
     const result=await execute(ffmpeg(),['-nostdin','-hide_banner','-loglevel','info','-probesize','4194304','-analyzeduration','2000000','-i',fingerprint.path,'-map','0:v:0','-c:v','copy','-bsf:v','trace_headers','-frames:v','1','-f','null','-'],{windowsHide:true,timeout:30000,maxBuffer:1048576,signal});
     probe.inputPictureStructure=hevcFrameSequence(result.stderr);
@@ -121,7 +126,7 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
   const decoders=await installedJitDecoders();if(JSON.stringify(probe.executionDecoders)!==JSON.stringify(decoders)){probe.executionDecoders=decoders;headerProbe=true;}
   probe.inputFacts=inputFacts(probe);
   if(!cacheHit||headerProbe||refreshFacts)await saveShadowJson(file, { fingerprint, probe });
-  return { probe, cacheHit:cacheHit&&!refreshFacts };
+  return { probe:cameraTsPlaybackProbe(probe), cacheHit:cacheHit&&!refreshFacts };
 }
 
 type Runtime = Awaited<ReturnType<typeof createJitServer>>;
@@ -219,6 +224,10 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     const avc=avcState(p,cap);
     const baseBinding=!mpeg2&&(deps.avc5994Compatibility||avc.configured)?snapshotHash(JSON.stringify({base:p._admission?.binding,compatibility:deps.avc5994Compatibility?'jp-1080p5994-v1':avc.revision})):p._admission?.binding;
     const binding=wmaInputBinding(baseBinding,scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,entry.lightweightProbe));
+    if(!mpeg2&&cameraTsInput(entry.lightweightProbe)){
+      return snapshotHash(JSON.stringify({version:'camera-ts-avc-v1',binding,
+        receiver:[cap.deviceId,cap.controlUrl,cap.sinkHash],target:p.targetProfile,source:entry.fingerprint}));
+    }
     if(mpeg2&&entry.revisionedCadence){
       return snapshotHash(JSON.stringify({version:'catalog-mpeg2-source-v1',binding,receiver:[cap.deviceId,cap.sinkHash],target:p.targetProfile,source:entry.fingerprint,audio:dual}));
     }

@@ -102,7 +102,7 @@ const containers = [
 function container(id: string, parent: string, title: string, children: number) {
   return `<container id="${id}" parentID="${parent}" restricted="1" childCount="${children}"><dc:title>${escapeXml(title)}</dc:title><upnp:class>object.container</upnp:class></container>`;
 }
-export type MediaResource = { url: string; size?: number; durationSeconds?: number; profile?: Profile; unavailable?: boolean };
+export type MediaResource = { url: string; size?: number; durationSeconds?: number; profile?: Profile; protocol?: string; unavailable?: boolean };
 export function browseRequest(body: string) {
   const get = (tag: string) => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i').exec(body)?.[1] ?? '';
   return { objectId: get('ObjectID') || '0', start: Math.max(0, Number(get('StartingIndex')) || 0),
@@ -129,7 +129,7 @@ function item(p: Program, baseUrl: string, profile: Profile, resource?: MediaRes
   const duration=resource?.durationSeconds??p.duration;
   const preciseMs=resource?.durationSeconds===undefined?undefined:Math.round(resource.durationSeconds*1000);
   const durationText=preciseMs===undefined?formatDuration(duration):formatDuration(preciseMs/1000).replace(/\.000$/,'.'+String(preciseMs%1000).padStart(3,'0'));
-  return `<item id="item:${p.id}" parentID="all" restricted="1"${arib}><dc:title>${escapeXml(display.title)}</dc:title><upnp:class>${profile.itemClass}</upnp:class>${display.date?`<dc:date>${escapeXml(display.date)}</dc:date>`:''}${schedule}${broadcast}${display.description ? `<dc:description>${escapeXml(display.description)}</dc:description>` : ""}${display.genre ? `<upnp:genre>${escapeXml(display.genre)}</upnp:genre>` : ""}${p.station ? `<upnp:channelName>${escapeXml(p.station)}</upnp:channelName>` : ""}<res protocolInfo="${escapeXml(protocolInfo(profile))}"${size!==undefined?` size="${size}"`:''}${duration ? ` duration="${durationText}"` : ""}>${escapeXml(url)}</res></item>`;
+  return `<item id="item:${p.id}" parentID="all" restricted="1"${arib}><dc:title>${escapeXml(display.title)}</dc:title><upnp:class>${resource?.protocol?'object.item.videoItem':profile.itemClass}</upnp:class>${display.date?`<dc:date>${escapeXml(display.date)}</dc:date>`:''}${schedule}${broadcast}${display.description ? `<dc:description>${escapeXml(display.description)}</dc:description>` : ""}${display.genre ? `<upnp:genre>${escapeXml(display.genre)}</upnp:genre>` : ""}${p.station ? `<upnp:channelName>${escapeXml(p.station)}</upnp:channelName>` : ""}<res protocolInfo="${escapeXml(resource?.protocol??protocolInfo(profile))}"${size!==undefined?` size="${size}"`:''}${duration ? ` duration="${durationText}"` : ""}>${escapeXml(url)}</res></item>`;
 }
 export function browseDIDL(objectId: string, start: number, count: number, all: Program[], baseUrl: string, profile: Profile, metadata = false, resources: ReadonlyMap<string, MediaResource> = new Map(), virtualize=true): {didl:string;numberReturned:number;total:number;position?:number} {
   if(virtualize){const projection=new VirtualChildren('all',0,all.filter(p=>p.published).length),parsed=parseVirtual(objectId);

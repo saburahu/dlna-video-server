@@ -1,3 +1,7 @@
+# v0.6.0-rc.4
+
+- Route verified AVCHD camera transport streams through the existing AVC/AAC JIT. Preserve registered IDs and use the same source and receiver binding across Browse, HEAD, GET and TimeSeek.
+
 # v0.6.0-rc.3
 
 - Use one validated FFmpeg 8.1.2 full runtime for HDR and native encoding; ignore stale separate HDR paths.

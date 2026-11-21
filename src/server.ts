@@ -653,6 +653,12 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
     if(libraryDirect)return experimentalCatalog.directMedia(req,res,libraryDirect[1]);
     const libraryJit=/^\/library\/jit\/([a-f0-9]{32})$/.exec(url.pathname);
     if(libraryJit)return experimentalCatalog.libraryMedia(req,res,libraryJit[1]);
+    const libraryCamera=/^\/library\/camera\/([a-f0-9]{20})$/.exec(url.pathname);
+    if(libraryCamera&&['GET','HEAD'].includes(req.method??'')){
+      const program=programs.find(p=>p.id===libraryCamera[1]);
+      if(!program)return sendJson(res,404,{error:'Not found'});
+      return experimentalCatalog.cameraMedia(req,res,program);
+    }
     const experimentalJit = /^\/experimental\/jit\/([a-f0-9]{32})$/.exec(url.pathname);
     if(experimentalJit) return experimentalCatalog.jitMedia(req,res,experimentalJit[1]);
     const catalogJit=/^\/experimental\/catalog-jit\/([a-f0-9]{32})$/.exec(url.pathname);
@@ -712,11 +718,22 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
             resources.set('time-seek', { url: '', size: 0, profile: timeSeekProfile(profile) });
         }
       }
-      const libraryPage=browse&&!experimentalPage?await experimentalCatalog.libraryBrowse(browse,await experimentalCatalog.client(req),baseUrl(),(start,count,metadata,objectId)=>browseDIDL(objectId??browse.objectId,start,count,programs,baseUrl(),profile,metadata,resources,false)):undefined;
+      const remote=browse?await experimentalCatalog.client(req):'';
+      if(browse&&!experimentalPage){
+        const selected=browsePrograms(browse.objectId,browse.start,browse.count,programs,browse.metadata).selected;
+        for(const program of selected){
+          const camera=await experimentalCatalog.cameraResource(program,remote,baseUrl());
+          if(camera)resources.set(program.id,camera);
+        }
+      }
+      const libraryPage=browse&&!experimentalPage?await experimentalCatalog.libraryBrowse(browse,remote,baseUrl(),(start,count,metadata,objectId)=>browseDIDL(objectId??browse.objectId,start,count,programs,baseUrl(),profile,metadata,resources,false)):undefined;
       const folderPage=browse?await experimentalCatalog.folderBrowse(browse,await experimentalCatalog.client(req),baseUrl(),async file=>{
-        const p=programs.find(p=>p.published&&path.resolve(p.filePath).toLowerCase()===path.resolve(file).toLowerCase());if(!p)return;
+        const p=programs.find(p=>path.resolve(p.filePath).toLowerCase()===path.resolve(file).toLowerCase());if(!p)return;
+        const camera=await experimentalCatalog.cameraResource(p,remote,baseUrl());
+        if(!p.published&&!camera)return;
         let r=new Map<string,MediaResource>();
-        if(profile.packetization==='tts-192'&&profile.pacing&&(settings.profile===REGZA_BUFFERED_PROFILE||(settings.contentPacketProgramIds??[]).includes(p.id))){
+        if(camera)r.set(p.id,camera);
+        else if(profile.packetization==='tts-192'&&profile.pacing&&(settings.profile===REGZA_BUFFERED_PROFILE||(settings.contentPacketProgramIds??[]).includes(p.id))){
           try{r=await contentPacketResources([p.id],settings.profile,false);}catch{r.set(p.id,{url:'',size:0,unavailable:true});}
         }
         const xml=browseDIDL(`item:${p.id}`,0,1,[p],baseUrl(),profile,true,r).didl;return /<item\b[\s\S]*?<\/item>/.exec(xml)?.[0];

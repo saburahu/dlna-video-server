@@ -3,7 +3,10 @@ import {createDirectMedia} from './direct-media.js';
 import {createImageDelivery,photoItem,PHOTO_ROOT} from './image-delivery.js';
 import {librarySwitch,libraryPagePlan,combineLibraryPage,LIBRARY_VIEWS} from './recording-library.js';
 import {developmentDirectory} from './public-directory.js';
-import {createExperimentalJit,type JitResource} from './experimental-jit.js';
+import {createExperimentalJit,inspectJitMetadata,type JitResource} from './experimental-jit.js';
+import {cameraTsClassification,cameraTsFilename,cameraTsInput} from './camera-ts-input.js';
+import {withinSourcePath} from './library-discovery.js';
+import type {Program} from './store.js';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { escapeXml } from './core.js';
@@ -108,6 +111,38 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
   const direct=createDirectMedia(folders,trace);
   const integrationEnabled=librarySwitch(directory);
   const jit = createExperimentalJit(directory, (category, detail) => trace(category, detail),jitDependencies);
+  const cameraMetadata = new Map<string,Promise<{camera:boolean;entry?:ExperimentalEntry}>>();
+  let cameraProbeTail = Promise.resolve();
+  async function cameraEntry(program: Program) {
+    if (program.sourceClassification?.kind === 'broadcast-ts' || !cameraTsFilename(program.filePath)) return {camera:false};
+    if (!folders().some(root=>withinSourcePath(program.filePath,root))) return {camera:false};
+    const stat = await fs.stat(program.filePath).catch(()=>undefined);
+    if (!stat?.isFile() || stat.size !== program.size || stat.mtime.toISOString() !== program.modified) return {camera:false};
+    const real = await fs.realpath(program.filePath).catch(()=>undefined);
+    if (!real || !withinSourcePath(real,program.filePath)) return {camera:true};
+    const fingerprint = {path:program.filePath,size:stat.size,mtimeMs:stat.mtimeMs};
+    const key = JSON.stringify(fingerprint);
+    let task = cameraMetadata.get(key);
+    if (!task) {
+      task = cameraProbeTail.then(async()=>{
+        const classification = await cameraTsClassification(fingerprint);
+        if (classification.kind !== 'avchd-candidate') return {camera:false};
+        const {probe} = await (jitDependencies.inspect??inspectJitMetadata)(directory,fingerprint);
+        if (!cameraTsInput(probe)) return {camera:true};
+        return {camera:true,entry:{
+          objectId:`experimental/catalog-item/${program.id}`, filename:path.basename(program.filePath),
+          fingerprint, sourceState:'unanalysed', decisions:[], lightweightProbe:probe,
+        } satisfies ExperimentalEntry};
+      });
+      cameraProbeTail = task.then(()=>{},()=>{cameraMetadata.delete(key);});
+      cameraMetadata.set(key,task);
+      if(cameraMetadata.size>512)cameraMetadata.delete(cameraMetadata.keys().next().value!);
+    }
+    return task.catch(error=>{
+      trace('CAMERA_TS_METADATA_FAILED',{programId:program.id,reason:String(error)});
+      return {camera:true};
+    });
+  }
   const renderLibrary=async(e:ExperimentalEntry,base:string,remote:string)=>direct.item(e,base,remote)??libraryItem(await jit.decorate({...e,revisionedCadence:true},remote),base);
   const background=createCatalogBackground(directory,folders,trace,{...scanDependencies,busy:()=>jit.busy()||jit.status().some(s=>s.active)||scanDependencies.busy?.()===true,probe:jitDependencies.inspect,recordings});
   const artifacts = createArtifactRuntime(directory, folders, (category, message, detail) => trace(`${category}: ${message}`, detail));
@@ -149,6 +184,21 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
     return { ...catalog, entries: catalog.entries.map(e => stale.has(e.objectId) ? { ...e, sourceStale:true, sourceState: 'unanalysed' as const, decisions: [], adapter: undefined } : e) };
   };
   return {
+    async cameraResource(program:Program, remote:string, base:string){
+      if(!await integrationEnabled())return;
+      const result=await cameraEntry(program);
+      if(!result.camera)return;
+      const resource=result.entry?(await jit.decorate(result.entry,remote)).jit:undefined;
+      if(!resource)return {url:'',unavailable:true};
+      return {url:`${base}/library/camera/${program.id}${resource.clientBinding?'?clientBinding='+resource.clientBinding:''}`,
+        durationSeconds:resource.durationSeconds, protocol:resource.protocolInfo};
+    },
+    async cameraMedia(req:IncomingMessage,res:ServerResponse,program:Program){
+      if(!await integrationEnabled()){res.writeHead(404).end();return;}
+      const {entry}=await cameraEntry(program);
+      if(!entry){res.writeHead(422).end();return;}
+      await jit.deliver(req,res,entry);
+    },
     libraryEnabled:integrationEnabled,
     async folderBrowse(request:BrowseInput,remote:string,baseUrl:string,renderTs:(file:string)=>Promise<string|undefined>){
       const folderBase=parseVirtual(request.objectId)?.base??request.objectId;

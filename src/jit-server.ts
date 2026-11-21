@@ -1,5 +1,6 @@
 import {receiverAvcFrameRate,type ReceiverAvcFrameRate} from './receiver-avc-frame-rate.js';
 import {jitPlaybackProbe} from './mov-audio-selection.js';
+import {cameraTsInput} from './camera-ts-input.js';
 import {startHdrPipeline} from './hdr-jit-pipeline.js';
 import {inspectMovDisplayHeader} from './mov-display-header.js';
 import {inputFacts,movGeometryPlan} from './input-facts.js';
@@ -14,7 +15,7 @@ import {H264_AVI_CFR,matchingH264AviCfrTrial,type ReceiverH264AviCfrTrial} from 
 import {WMV_RECEIVER_CFR,matchingReceiverWmvCfrTrial,type ReceiverWmvCfrTrial} from './receiver-wmv-cfr-trial.js';
 import {AacPipeAudit} from './aac-pair-audit.js';
 import {selectDualAudio,withDualAudioArguments,DualAudioClocks,type DualAudioPlan,type DualAudioPermission} from './jit-dual-audio.js';
-import {receiverCfrTrial,avcFrameTicks,type ReceiverCfrTrial,type ReceiverCfr} from './receiver-cfr-trial.js';
+import {receiverCfrTrial,receiverCfrFirstTick,avcFrameTicks,type ReceiverCfrTrial,type ReceiverCfr} from './receiver-cfr-trial.js';
 import {isMpeg2JitTarget,mpeg2JitArguments,mpeg2FieldTrialArguments,mpeg2Seek,mpeg2AuditPresentationStart,MPEG2_JIT_FEATURES,MPEG2_JIT_PROTOCOL,MPEG2_MEDIA_SHIFT,MPEG2_BLOCK_PACKETS} from './mpeg2-jit-target.js';
 import {splitPcrPackets} from './split-ts-pcr.js';
 import {matchingJitTrial,trialProfile,type JitClientTrial} from './jit-client-trial.js';
@@ -71,9 +72,22 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
  let requested=0,end:number|undefined,seek:JitSeekPlan|undefined;
  const seekHeader=req.headers['timeseekrange.dlna.org'];
  const metadata=runtime?.probe??JSON.parse((await execute(ffprobe(),['-v','error','-show_format','-of','json',config.source],{windowsHide:true,timeout:30000,maxBuffer:1048576})).stdout),duration=Number(metadata.format.duration);
+ const camera=cameraTsInput(metadata);
+ const avcSeek=async (requested:number,signal:AbortSignal,applyOriginReplay:boolean)=>{
+  if(camera){
+   const firstVideoTicks=receiverCfrFirstTick(Math.ceil(requested*90000));
+   const anchor=Math.max(0,firstVideoTicks-90000);
+   return {requested,anchor:{pts:anchor,index:0},firstVideoTicks,
+    audioTrimTicks:Math.ceil(requested*90000/1920)*1920,minimumTicks:minimum,
+    policyFingerprint:'camera-ts-cfr-v1',preRollSeconds:(firstVideoTicks-anchor)/90000} satisfies JitSeekPlan;
+  }
+  const cache=await checkpoint(signal,Math.min(duration,requested+3));
+  const resolved=await resolveJitSeek(config.source,cache,requested,signal);
+  return applyOriginReplay?aviOriginSeek(resolved,metadata.format?.format_name,cache):resolved;
+ };
  if(seekHeader){try{assert.equal(typeof seekHeader,'string');const range=parseTimeSeek(seekHeader as string,duration);requested=range.start;end=range.end;}catch(e){res.writeHead(timeSeekErrorStatus(e),headers);res.end('Invalid TimeSeekRange');return;}}
  if(requested>=jitDeliveryEnd(config,duration,end)){res.writeHead(416,headers);res.end('Seek outside delivery interval');return;}
- if(req.method==='HEAD'){if(requested>0){if(mpeg2)seek=mpeg2Seek(requested);else{const cache=await checkpoint(preparation.signal,Math.min(duration,requested+3));seek=await resolveJitSeek(config.source,cache,requested,preparation.signal);}}const actual=seek?Math.max(0,Math.min(seek.firstVideoTicks,seek.audioTrimTicks-1920)/90000):0;res.writeHead(200,{...headers,'TimeSeekRange.dlna.org':`npt=${actual.toFixed(6)}-${jitDeliveryEnd(config,duration,end).toFixed(6)}/${duration.toFixed(6)}`});res.end();return;}
+ if(req.method==='HEAD'){if(requested>0)seek=mpeg2?mpeg2Seek(requested):await avcSeek(requested,preparation.signal,false);const actual=seek?Math.max(0,Math.min(seek.firstVideoTicks,seek.audioTrimTicks-1920)/90000):0;res.writeHead(200,{...headers,'TimeSeekRange.dlna.org':`npt=${actual.toFixed(6)}-${jitDeliveryEnd(config,duration,end).toFixed(6)}/${duration.toFixed(6)}`});res.end();return;}
  if(session&&((!seekHeader&&!session.finiteShort&&!(mpeg2&&mpeg2ColorInput(metadata)))||session.remote!==req.socket.remoteAddress)){res.writeHead(409);res.end('One isolated JIT client at a time');return;}
  const previous=session,cancelAt=performance.now();
  const lease=requests.begin('stream',mine,requestId,res);if(!lease)return;
@@ -94,7 +108,7 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
    seek=await mpeg2AviOriginSeek(seek,cache,preparation.signal);
    log('SEEK_STATE',{seek,cacheOrigin:cache.origin,checkpoints:cache.checkpoints.length,stateResolutionSeconds:(performance.now()-begin)/1000});
   }else log('SEEK_STATE',{seek,cacheOrigin:'MPEG-2 CFR grid; accurate decoder seek',checkpoints:0});
- }if(requested>0&&!mpeg2){log('SEEK_STATE_PREPARATION',{requestId,requested,sourceFingerprint:reference.sourceFingerprint});const cache=await checkpoint(preparation.signal,Math.min(duration,requested+3));seek=aviOriginSeek(await resolveJitSeek(config.source,cache,requested,preparation.signal),metadata.format?.format_name,cache);log('SEEK_STATE',{seek,cacheOrigin:cache.origin,checkpoints:cache.checkpoints.length,stateResolutionSeconds:(performance.now()-begin)/1000});}
+ }if(requested>0&&!mpeg2){log('SEEK_STATE_PREPARATION',{requestId,requested,sourceFingerprint:reference.sourceFingerprint});seek=await avcSeek(requested,preparation.signal,true);log('SEEK_STATE',{seek,cacheOrigin:camera?'bounded demuxer pre-roll':'source seek checkpoints',stateResolutionSeconds:(performance.now()-begin)/1000});}
  // For an affected source, a near-origin seek can retain the second AAC
  // frame. Decode from the real origin so correction always precedes trimming.
  if(!mpeg2&&seek&&seek.audioTrimTicks===1920&&repairedMp4AacEnd(metadata)!==undefined){
@@ -117,14 +131,14 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
  const installed=await installedJitDecoders();if(config.dualAudio){const selected=selectDualAudio(runtime?.dualAudioPermission?[runtime.dualAudioPermission]:undefined,cap,{...probe,executionDecoders:installed},profile!.id,mpeg2,true,reference.sourceFingerprint,config.receiverCfr);assert.deepEqual(selected.plan,config.dualAudio,'Dual-audio source/identity/target authorization changed');}
  assert.ok(installed.includes(source.characteristics.video.codec)&&installed.includes(source.characteristics.audio!.codec),'Required decoder missing from current FFmpeg');
  const observations=reference.policy.observations.filter(o=>o.deviceId===cap.deviceId&&o.sinkHash===cap.sinkHash).map(o=>o.observation),observation=observations.find(o=>o.profileId===profile!.id&&o.outcome==='success'&&o.framing===t.framing);const trial=matchingJitTrial(runtime?.clientTrial?[runtime.clientTrial]:undefined,cap,profile!);assert.ok(observation||trial);
- if(trial)assert.ok(trial.containers.includes(source.characteristics.transport.container),'Trial source container not authorized');
+ if(trial)assert.ok(trial.containers.includes(source.characteristics.transport.container)||!mpeg2&&cameraTsInput(probe),'Trial source container not authorized');
  const observed=trial?trialProfile(profile!,trial):{...profile!,transport:{...profile!.transport,evidence:observation!.evidence},video:{...profile!.video,evidence:observation!.evidence},audio:{...profile!.audio,evidence:observation!.evidence}};
  const decision=decidePlayback({source:source.characteristics,sinkProtocolInfo:cap.sink,profiles:[observed],observations,diagnosticTargets:trial?[{profileId:profile!.id,reference:trial.reference}]:undefined,capabilities:{encoders:[{codec:mpeg2?'mpeg2video':'h264',available:true},{codec:'aac',available:true}],decoders:[{codec:source.characteristics.video.codec,available:true},{codec:source.characteristics.audio!.codec,available:true}]}});const candidate=decision.candidates.find(c=>c.target.id===profile!.id);assert.ok(candidate&&!candidate.blockers.length&&(mpeg2?candidate.strategy==='full-transcode':jitExecutorKind(candidate.strategy)==='software-main40-jp'));
  const repairedAudioEnd=mpeg2||config.dualAudio?undefined:repairedMp4AacEnd(probe);
  const verifyDeclaredShortAudio=mpeg2Input?.verifyShortAudioEnd!==undefined;
  if(/\.mov$/i.test(config.source)&&!probe.movDisplayHeader)probe.movDisplayHeader=await inspectMovDisplayHeader({path:config.source,...sourceBefore});
  const geometry=movGeometryPlan(config.source,{...probe,inputFacts:probe.inputFacts??inputFacts(probe)},hdr);if(geometry)assert.ok(!mpeg2&&commonAvcCadence(probe,true)===COMMON_AVC_CFR&&config.receiverCfr===COMMON_AVC_CFR,'Oriented MOV needs positive low-cadence observation and common AVC output');
- const executionPlan={...(config.avcFrameRate?{avcFrameRate:config.avcFrameRate}:{}),...(probe.audioSelection?{audioStreamIndex:probe.audioSelection.streamIndex,audioSelection:probe.audioSelection}:{}),...planJitExecution(source.characteristics,candidate,geometry,hdr,config.avcFrameRate),...(verifyDeclaredShortAudio?{reconcileAudioTimeline:false}:{}),...(repairedAudioEnd!==undefined?{repairMp4AacOrigin:true}:{}),...(config.receiverCfr?{receiverCfr:config.receiverCfr}:{})};if(config.receiverCfr){assert.ok(runtime&&!mpeg2&&!config.experimentalClock,'Cadence normalization requires the compatible AVC runtime');assert.equal(config.receiverCfr===COMMON_AVC_CFR?commonAvcCadence(probe,true):config.receiverCfr===H264_AVI_CFR?(matchingH264AviCfrTrial(runtime.receiverH264AviCfrAuthorization?[runtime.receiverH264AviCfrAuthorization]:undefined,cap,probe,true,reference.sourceFingerprint)?H264_AVI_CFR:undefined):config.receiverCfr===WMV_RECEIVER_CFR?(matchingReceiverWmvCfrTrial(runtime.receiverWmvCfrAuthorization?[runtime.receiverWmvCfrAuthorization]:undefined,cap,probe,true,reference.sourceFingerprint)?WMV_RECEIVER_CFR:undefined):receiverCfrTrial(runtime.receiverCfrAuthorization?[runtime.receiverCfrAuthorization]:undefined,cap,probe,true),config.receiverCfr,'Receiver CFR source/identity authorization changed');}assert.equal(executionPlan.minimumTicks,minimum);if(config.avcFrameRate&&legacyJpExperiment){executionPlan.transport.profileName=t.profileName;log('AVC_OUTPUT_COMPATIBILITY_EXPERIMENT',{frameRate:config.avcFrameRate,level:42,pn:t.profileName,conformance:'JP Main4.2/1080p59.94 normative conformance unconfirmed',peerScope:'bound receiver address and loopback only'});}
+ const executionPlan={...(cameraTsInput(probe)?{cameraTsTimeline:true}:{}),...(config.avcFrameRate?{avcFrameRate:config.avcFrameRate}:{}),...(probe.audioSelection?{audioStreamIndex:probe.audioSelection.streamIndex,audioSelection:probe.audioSelection}:{}),...planJitExecution(source.characteristics,candidate,geometry,hdr,config.avcFrameRate),...(verifyDeclaredShortAudio?{reconcileAudioTimeline:false}:{}),...(repairedAudioEnd!==undefined?{repairMp4AacOrigin:true}:{}),...(config.receiverCfr?{receiverCfr:config.receiverCfr}:{})};if(config.receiverCfr){assert.ok(runtime&&!mpeg2&&!config.experimentalClock,'Cadence normalization requires the compatible AVC runtime');assert.equal(config.receiverCfr===COMMON_AVC_CFR?commonAvcCadence(probe,true):config.receiverCfr===H264_AVI_CFR?(matchingH264AviCfrTrial(runtime.receiverH264AviCfrAuthorization?[runtime.receiverH264AviCfrAuthorization]:undefined,cap,probe,true,reference.sourceFingerprint)?H264_AVI_CFR:undefined):config.receiverCfr===WMV_RECEIVER_CFR?(matchingReceiverWmvCfrTrial(runtime.receiverWmvCfrAuthorization?[runtime.receiverWmvCfrAuthorization]:undefined,cap,probe,true,reference.sourceFingerprint)?WMV_RECEIVER_CFR:undefined):receiverCfrTrial(runtime.receiverCfrAuthorization?[runtime.receiverCfrAuthorization]:undefined,cap,probe,true),config.receiverCfr,'Receiver CFR source/identity authorization changed');}assert.equal(executionPlan.minimumTicks,minimum);if(config.avcFrameRate&&legacyJpExperiment){executionPlan.transport.profileName=t.profileName;log('AVC_OUTPUT_COMPATIBILITY_EXPERIMENT',{frameRate:config.avcFrameRate,level:42,pn:t.profileName,conformance:'JP Main4.2/1080p59.94 normative conformance unconfirmed',peerScope:'bound receiver address and loopback only'});}
  // Only short-segment startup consumes this independent EOF evidence. A full
  // playback must not wait for an audio-only full scan of a broken legacy index;
  // long-stream EOF validation below retains its existing header endpoint gate.

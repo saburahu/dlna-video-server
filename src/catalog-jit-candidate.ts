@@ -15,6 +15,7 @@ import {jitSourceCapabilities,LEGACY_VIDEO_DECODERS} from './jit-source-support.
 import {wmaInputAllowed} from './wma-input-scope.js';
 import {scopedWmaInputPermission} from './wma-input-permission.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
+import {cameraTsInput} from './camera-ts-input.js';
 
 /** Pure metadata admission; cadence is checked by the existing runtime, never guessed from extension. */
 export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPolicy,cap:CapabilitySnapshot){
@@ -41,7 +42,9 @@ export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPol
   const trial=matchingJitTrial(p.clientTrials,cap,profile);
   if(trial?.automaticEvidence&&['avi','asf','ogg'].includes(source.transport.container)&&!p.automaticClients?.legacyInputs)return;
   if(trial?.automaticEvidence?.inputPolicy==='jit-legacy-inputs-v1'&&!wmaInputAllowed(source.audio?.codec??'',Number(audio?.sample_rate),audio?.channels,audio?.channel_layout,p.automaticClients?.wmaInputs,source.video.codec)&&!scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,probe)&&!automaticWmaProInput(probe,cap,p.targetProfile,p.automaticClients?.wmaInputs,p.wmaInputPermissions,entry.fingerprint,mpeg2Trial.wmaProInput).eligible)return;
-  if(trial&&!trial.containers.includes(source.transport.container))return;
+  if(source.transport.container==='mpegts'){
+   if(!cameraTsInput(probe)||isMpeg2JitTarget(profile))return;
+  }else if(trial&&!trial.containers.includes(source.transport.container))return;
   if(!evidence&&!trial)return;
   const target=trial?trialProfile(profile,trial):{...profile,video:{...profile.video,evidence:evidence!},audio:{...profile.audio,evidence:evidence!},transport:{...profile.transport,evidence:evidence!}};
   const decision=decidePlayback({source,sinkProtocolInfo:cap.sink,profiles:[target],observations,diagnosticTargets:trial?[{profileId:profile.id,reference:trial.reference}]:undefined,capabilities:jitSourceCapabilities(p.policy.capabilities,probe)});

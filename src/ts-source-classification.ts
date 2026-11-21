@@ -10,7 +10,17 @@ export const TS_CLASSIFICATION_BYTES=256*1024;
 /** CRC-checked PAT/PMT + matching actual SDT. Absence of SI never proves a camera. */
 export function classifyTsSource(data:Buffer,file:string):TsSourceClassification {
  const result=(kind:TsSourceClassification['kind'],reason:string,extra:Partial<TsSourceClassification>={}):TsSourceClassification=>({version:1,kind,reason,scope:'bounded-prefix',...extra});
- const ts=inspectTs(data);if(!ts.packetSize||ts.syncOffset===null)return result('unknown-ts','ts-framing-unverified');
+ // Native M2TS starts at offset 4. An ATS byte can coincidentally be 0x47
+ // at the same offset for multiple packets. Validate the aligned TS instead.
+ const aligned=data.length>=8*192&&Array.from({length:8},(_,i)=>data[4+i*192]===0x47).every(Boolean);
+ let ts=inspectTs(data);
+ if(aligned&&(ts.packetSize!==192||ts.syncOffset!==4||!ts.patFound)){
+  const packets:Buffer[]=[];
+  for(let i=4;i+188<=data.length;i+=192)packets.push(data.subarray(i,i+188));
+  const parsed=inspectTs(Buffer.concat(packets));
+  if(parsed.packetSize===188&&parsed.syncOffset===0&&parsed.patFound)ts={...parsed,packetSize:192,syncOffset:4};
+ }
+ if(!ts.packetSize||ts.syncOffset===null)return result('unknown-ts','ts-framing-unverified');
  const sections=new Map<number,Buffer[]>(),assemblers=new Map<number,SectionAssembler>();
  // Only collect PSI/SI, capped to avoid retaining a repeated table per packet.
  for(let pos=ts.syncOffset;pos+188<=data.length;pos+=ts.packetSize){
@@ -25,7 +35,15 @@ export function classifyTsSource(data:Buffer,file:string):TsSourceClassification
  if(!pat||!pmt)return result('unknown-ts','pat-pmt-crc-or-completeness-unverified',{packetSize:ts.packetSize});
  const service=pmt.readUInt16BE(3),tsid=pat.readUInt16BE(3);let matched=false;
  for(let i=8;i+4<=pat.length-4;i+=4)if(pat.readUInt16BE(i)===service&&(((pat[i+2]&31)<<8)|pat[i+3])===ts.pmtPid)matched=true;
- const types:number[]=[];let valid=pmt.length>=16;
+ const types:number[]=[];let valid=pmt.length>=16,hdmv=false;
+ const programEnd=12+(((pmt[10]&15)<<8)|pmt[11]);
+ if(programEnd>pmt.length-4)valid=false;
+ for(let d=12;d<programEnd;){
+  const length=pmt[d+1],next=d+2+length;
+  if(!(next<=programEnd)){valid=false;break;}
+  if(pmt[d]===5&&length>=4&&pmt.toString('ascii',d+2,d+6)==='HDMV')hdmv=true;
+  d=next;
+ }
  for(let i=12+(((pmt[10]&15)<<8)|pmt[11]);i<pmt.length-4;){
   if(i+5>pmt.length-4){valid=false;break;}const end=i+5+(((pmt[i+3]&15)<<8)|pmt[i+4]);if(end>pmt.length-4){valid=false;break;}types.push(pmt[i]);i=end;
  }
@@ -38,12 +56,14 @@ export function classifyTsSource(data:Buffer,file:string):TsSourceClassification
   }return false;
  });
  const extra={packetSize:ts.packetSize,streamTypes:types};
- if(sdt&&!cameraLayout){
+ const cameraProgram=ts.packetSize===192&&hdmv&&types.includes(0x1b)&&types.includes(0x81);
+ if(sdt&&!cameraLayout&&!cameraProgram){
   const video=types.filter(t=>[1,2,0x10,0x1b,0x24].includes(t)),audio=types.filter(t=>[3,4,0x0f,0x11,0x81,0x87].includes(t));
   const compatible=video.length>0&&video.every(t=>t===2)&&audio.length>0&&audio.every(t=>t===0x0f);
   return result('broadcast-ts','matching-pat-pmt-sdt-service',{...extra,...(!compatible?{playbackIssue:'recording-profile-codecs-unverified' as const}:{})});
  }
- if(sdt&&cameraLayout)return result('unknown-ts','conflicting-camera-layout-and-broadcast-si',extra);
+ if(sdt&&(cameraLayout||cameraProgram))return result('unknown-ts','conflicting-camera-layout-and-broadcast-si',extra);
+ if(cameraProgram)return result('avchd-candidate','hdmv-avc-ac3-program',extra);
  if(cameraLayout&&types.includes(0x1b)&&types.some(t=>[0x81,0x80].includes(t)))return result('avchd-candidate','avchd-layout-and-avc-audio-program',extra);
  return result('unknown-ts','no-positive-broadcast-or-camera-evidence',extra);
 }
