@@ -1,3 +1,8 @@
+# v0.6.0-rc.5
+
+- Select the common AVC output cadence from eligible input PTS by default. Use 1080p59.94 for eligible high-rate HDR and SDR, and keep the established 29.97p output for ordinary 30p sources.
+- Retain the existing Clients setting as an override and preserve source/receiver binding across Browse, HEAD, GET and TimeSeek.
+
 # v0.6.0-rc.4
 
 - Route verified AVCHD camera transport streams through the existing AVC/AAC JIT. Preserve registered IDs and use the same source and receiver binding across Browse, HEAD, GET and TimeSeek.

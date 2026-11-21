@@ -45,7 +45,10 @@ test('six client MP4/MKV matrix: fingerprint-bound trials and cached Browse/curr
 
 test('generic catalog view bypasses fixture overlay, exposes target contract and fails closed on GET disagreement',async t=>{
  const f=await setup(),media=path.join(f.dir,'media');await fs.mkdir(media);const relocated=path.join(media,'source.mp4');await fs.rename(f.entry.fingerprint.path,relocated);
- f.entry.fingerprint.path=relocated;f.entry.objectId=experimentalObjectId(relocated);f.policy.items[0]={...f.policy.items[0],objectId:f.entry.objectId,sourceFingerprint:f.entry.fingerprint};
+ const relocatedStat=await fs.stat(relocated);
+ // The scanner stores the real path, including Windows directory casing.
+ f.entry.fingerprint={path:await fs.realpath(relocated),size:relocatedStat.size,mtimeMs:relocatedStat.mtimeMs};
+ f.entry.objectId=experimentalObjectId(relocated);f.policy.items[0]={...f.policy.items[0],objectId:f.entry.objectId,sourceFingerprint:f.entry.fingerprint};
  await fs.writeFile(path.join(f.dir,'catalog.json'),JSON.stringify({version:CATALOG_VERSION,enabled:true,entries:[f.entry]}));
  const db=await openMediaIndex(f.dir);await db.scan([media],f.dir);
  const probe={format:{duration:'1798.195',format_name:'mov,mp4'},streams:[{codec_type:'video',codec_name:'h264',profile:'High',level:42,width:1920,height:1080,pix_fmt:'yuv420p',field_order:'progressive'},{codec_type:'audio',codec_name:'aac',sample_rate:'48000',channels:2}]};
