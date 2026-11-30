@@ -10,6 +10,7 @@ import {createServer} from 'node:http';
 const exec=promisify(execFile);
 async function fixture(){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'pt3-distribution-test-')),data=path.join(root,'state'),app=path.join(root,'application');await fs.mkdir(app);await fs.mkdir(path.join(data,'experimental-catalog'),{recursive:true});
+ await fs.copyFile('packaging/portable-lock.mjs',path.join(app,'portable-lock.mjs'));
  await fs.copyFile('packaging/hdr-worker.mjs',path.join(app,'hdr-worker.mjs'));await fs.copyFile('packaging/control.mjs',path.join(app,'control.mjs'));await fs.copyFile('packaging/firewall.mjs',path.join(app,'firewall.mjs'));await fs.copyFile('packaging/external-ffmpeg.mjs',path.join(app,'external-ffmpeg.mjs'));
  const settings={udn:'uuid:test-old-server',folders:[],port:65520,interfaceAddress:'192.0.2.10'};await fs.writeFile(path.join(data,'settings.json'),JSON.stringify(settings));
  const db=new DatabaseSync(path.join(data,'experimental-catalog','media-index.sqlite'));db.exec("CREATE TABLE media(id TEXT PRIMARY KEY); INSERT INTO media VALUES('stable-media-id')");db.close();
@@ -33,11 +34,11 @@ test('portable snapshot/import retains closed SQLite and UDN; independent clone 
   const independent=path.join(f.root,'independent');await f.run('import','--data',independent,'--from',backup,'--source-stopped','--new-identity');assert.notEqual(JSON.parse(await fs.readFile(path.join(independent,'settings.json'),'utf8')).udn,s.udn);
  }finally{await fs.rm(f.root,{recursive:true,force:true});}
 });
-test('portable snapshot rejects live lock and reachable legacy HTTP DMS; import requires offline acknowledgement',async()=>{
+test('portable snapshot rejects an unverifiable lock and reachable legacy HTTP DMS; import requires offline acknowledgement',async()=>{
  const f=await fixture(),server=createServer((_req,res)=>res.end('{}'));
  try{
   await fs.writeFile(path.join(f.data,'portable-running.json'),JSON.stringify({pid:process.pid,token:'test'}));
-  await assert.rejects(f.run('backup','--data',f.data,'--to',path.join(f.root,'bad')),/Stop this data directory/);
+  await assert.rejects(f.run('backup','--data',f.data,'--to',path.join(f.root,'bad')),/Portable lock ownership could not be confirmed/);
   await fs.unlink(path.join(f.data,'portable-running.json'));
   await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));await fs.writeFile(path.join(f.data,'settings.json'),JSON.stringify({...f.settings,port:(server.address() as {port:number}).port}));
   await assert.rejects(f.run('backup','--data',f.data,'--to',path.join(f.root,'live')),/snapshot refused/);
