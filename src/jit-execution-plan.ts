@@ -1,3 +1,4 @@
+import {AVC_5994_JIT} from './avc-5994-jit.js';
 import type {HdrNormalizationPlan} from './hdr-normalization.js';
 import assert from 'node:assert/strict';
 import type {DecisionCandidate, MediaCharacteristics} from './playback-decision.js';
@@ -15,7 +16,8 @@ export function planJitExecution(source:MediaCharacteristics, candidate:Decision
   if(isMpeg2JitTarget(candidate.target))return planMpeg2Jit(source,candidate);
   assert.ok(!candidate.blockers.length && jitExecutorKind(candidate.strategy)==='software-main40-jp', 'Decision executor not connected');
   const v=candidate.target.video.value,a=candidate.target.audio.value,t=candidate.target.transport.value,r=ENCODE_RECIPE;
-  assert.ok(v.codec===r.codec&&v.profile===r.profile&&v.level===(avcFrameRate==='60000/1001'?42:r.level)&&v.codedWidth===r.width&&v.codedHeight===r.codedHeight&&v.scan==='progressive'&&v.bitDepth===8&&v.chroma==='420'&&v.maxDpbFrames>=r.refs&&v.maxBitrate>=r.vbvRate&&v.maxCpbBits>=r.vbvSize,'Target not supported by certified encoder recipe');
+  const high=avcFrameRate==='60000/1001'?AVC_5994_JIT:undefined;
+  assert.ok(v.codec===r.codec&&v.profile===(high?.profile??r.profile)&&v.level===(high?.level??r.level)&&v.codedWidth===r.width&&v.codedHeight===r.codedHeight&&v.scan==='progressive'&&v.bitDepth===8&&v.chroma==='420'&&v.maxDpbFrames>=(high?.refs??r.refs)&&v.maxBitrate>=r.vbvRate&&v.maxCpbBits>=r.vbvSize,'Target not supported by certified encoder recipe');
   assert.ok(a.codec==='aac'&&a.format==='mpeg2-aac-lc'&&a.maxChannels>=r.audioChannels&&a.sampleRates.includes(r.audioRate)&&t.profileName==='AVC_TS_JP_AAC_T'&&t.mime==='video/vnd.dlna.mpeg-tts'&&t.framing==='jp-content-packet'&&t.seek==='time','Target audio/transport not connected');
   assertJitSource(source,hdr);
   assert.ok(candidate.transforms.some(x=>x.kind==='audio-format-normalization'),'Executor would perform audio work outside decision');
@@ -28,6 +30,6 @@ export function planJitExecution(source:MediaCharacteristics, candidate:Decision
     reconcileAudioTimeline:candidate.transforms.some(t=>t.kind==='audio-timeline-reconciliation'),
     resize:candidate.transforms.some(x=>x.kind==='resize'),minimumTicks:minimumRemovalTicks(v.timing.constraint).minimumTicks,
     cadence: candidate.cadence ? (candidate.cadence.required?'required':'not-required') : candidate.cadenceSummary ? (candidate.cadenceSummary.required?'required':'not-required') : 'runtime-evaluated',
-    video:{codec:v.codec,profile:v.profile,level:v.level,width:r.width,height:r.height,bFrames:r.bFrames},
+    video:{codec:v.codec,profile:v.profile,level:v.level,width:r.width,height:r.height,bFrames:high?.bFrames??r.bFrames},
     audio:{codec:a.codec,format:a.format,rate:r.audioRate,channels:r.audioChannels},transport:avcFrameRate==='60000/1001'?{...t,profileName:undefined}:t};
 }

@@ -1,3 +1,4 @@
+import {assertPortableOffline,inspectPortableOwner,pidPresent,readPortableState,samePortablePath,withPortableGuard} from './portable-lock.mjs';
 import {hdrWorkerPath,inspectHdrWorker} from './hdr-worker.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,11 +19,10 @@ const exists=async p=>!!await fs.stat(p).catch(()=>false);
 const defaultData=path.join(process.env.LOCALAPPDATA??os.homedir(),'DLNA Video Server');
 let config=await exists(path.join(root,'launcher.json'))?await json(path.join(root,'launcher.json')):{data:defaultData};
 const data=path.resolve(option('--data',config.data)),lock=path.join(data,'portable-running.json');
-const alive=pid=>{try{process.kill(pid,0);return true;}catch(e){return e.code==='EPERM';}};
-async function state(){const l=await json(lock).catch(()=>undefined);return {lock:l,running:!!l&&alive(l.pid),data};}
-async function offline(){const s=await state();if(s.running)throw Error('Stop this data directory before setup/import/backup.');await sourceOffline(data);if(s.lock)await fs.unlink(lock);}
+const state=()=>readPortableState(data);
+const offline=()=>sourceOffline(data);
 async function sourceOffline(directory){
- const l=await json(path.join(directory,'portable-running.json')).catch(()=>undefined);if(l&&(!l.machine||l.machine===os.hostname())&&alive(l.pid))throw Error('Source DMS is running');
+ assertPortableOffline(await readPortableState(directory));
  const s=await json(path.join(directory,'settings.json')).catch(()=>undefined);if(!s)return;
  let reachable=false;try{await fetch('http://127.0.0.1:'+s.port+'/api/status',{signal:AbortSignal.timeout(700)});reachable=true;}catch{}
  if(reachable)throw Error('A DMS/HTTP listener is still reachable on the source port; snapshot refused. Stop the old DMS.');
@@ -58,7 +58,7 @@ async function copyState(from,to){
  }
  await integrity(to);
 }
-try{
+async function main(){
  if(cmd==='ffmpeg'){await offline();const external=await externalFFmpeg(root,{ffmpegDirectory:option('--directory')});config={...config,ffmpegDirectory:external.directory};await write(path.join(root,'launcher.json'),config);console.log('FFmpeg configured: '+external.version);}
  else if(cmd==='hdr'){
   await offline();const file=option('--file'),native=(await externalFFmpeg(root,config)).ffmpeg;
@@ -94,14 +94,27 @@ try{
   await offline();await doctor();
   if(!await exists(path.join(root,'launcher.json')))throw Error('Run setup first');
   await fs.mkdir(path.join(data,'logs'),{recursive:true});
-  const out=await fs.open(path.join(data,'logs','launcher-'+Date.now()+'.log'),'a');
-  const child=spawn(process.execPath,[path.join(root,'launch.mjs')],{cwd:root,windowsHide:true,detached:true,stdio:['ignore',out.fd,out.fd]});child.unref();await out.close();
+  const out=await fs.open(path.join(data,'logs','launcher-'+Date.now()+'-'+randomUUID()+'.log'),'a');
+  const child=spawn(process.execPath,[path.join(root,'launch.mjs'),data],{cwd:root,windowsHide:true,detached:true,stdio:['ignore',out.fd,out.fd]});child.unref();await out.close();
   const settings=await json(path.join(data,'settings.json'));
-  for(let n=0;n<100;n++){await new Promise(r=>setTimeout(r,200));const s=await state();if(s.running&&s.lock.pid===child.pid){try{const status=await fetch('http://127.0.0.1:'+settings.port+'/api/status',{signal:AbortSignal.timeout(500)}).then(r=>r.json());if(status.running&&status.logStorage?.error==null){console.log('Started: http://localhost:'+settings.port);process.exit(0);}}catch{}}if(!alive(child.pid))throw Error('Startup failed; see data/logs/launcher-*.log');}
+  for(let n=0;n<100;n++){await new Promise(r=>setTimeout(r,200));const reading=await json(lock).catch(()=>undefined);if(reading?.pid===child.pid&&reading.version===2&&samePortablePath(reading.root,root)){try{const status=await fetch('http://127.0.0.1:'+settings.port+'/api/status',{signal:AbortSignal.timeout(500)}).then(r=>r.json());if(status.running&&status.logStorage?.error==null){console.log('Started: http://localhost:'+settings.port);process.exit(0);}}catch{}}if(!pidPresent(child.pid))throw Error('Startup failed; see data/logs/launcher-*.log');}
   throw Error('Startup timed out; inspect status/logs. No automatic process termination.');
  }
  else if(cmd==='stop'){
-  const s=await state();if(s.running){await write(path.join(data,'portable-stop.json'),{token:s.lock.token});for(let n=0;n<300&&alive(s.lock.pid);n++)await new Promise(r=>setTimeout(r,200));if(alive(s.lock.pid))throw Error('Graceful stop timed out; not force-killed.');}await offline();console.log('Stopped');
+  const s=await state();
+  if(s.ownership==='owned'){
+   if(!samePortablePath(s.lock.root,root))throw Error('The portable lock belongs to a different installation');
+   await write(path.join(data,'portable-stop.json'),{token:s.lock.token});
+   const deadline=Date.now()+60000;
+   let owner=s.ownership;
+   while(owner==='owned'&&Date.now()<deadline){
+    await new Promise(resolve=>setTimeout(resolve,250));
+    owner=await inspectPortableOwner(s.lock);
+   }
+   if(owner==='owned')throw Error('Graceful stop timed out; not force-killed.');
+   if(owner==='unknown')throw Error('Stopped process identity could not be confirmed');
+  }
+  await offline();console.log('Stopped');
  }
  else if(cmd==='backup'){
   await offline();const to=path.resolve(option('--to',path.join(path.dirname(data),'DLNA-Video-Server-backup-'+Date.now())));await fs.mkdir(to,{recursive:false});await copyState(data,to);console.log(to);
@@ -121,4 +134,8 @@ try{
   console.log('Imported. Old DMS must remain stopped when preserving UDN. Run setup for new port/address. Recording paths are unchanged.');
  }
  else throw Error('Commands: setup, doctor, start, stop, status, backup --to DIR, import --from DIR --source-stopped [--new-identity]');
+}
+try{
+ if(['ffmpeg','hdr','setup','stop','backup','import'].includes(cmd))await withPortableGuard(data,main);
+ else await main();
 }catch(e){console.error(String(e));process.exitCode=1;}

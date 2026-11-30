@@ -66,3 +66,46 @@ test('a 2.836 second video gap remains rejected with the original timing bounds'
  await assert.rejects(collect(normalizeJitAudio(Readable.from([video(0,0),video(255240,1)]),newJitStats(),2989)),/previousDts=0, currentDts=255240, delta=255240, minimum=2989, exclusiveMaximum=180000/);
 });
 test('MPEG2 AAC ID normalization changes only the ID bit, including ADTS header across TS boundary',async()=>{const adts=Buffer.alloc(20,0);adts.set([255,241,76,128,2,159,252]);const pes=Buffer.alloc(14+20);pes.set([0,0,1,192,0,28,128,128,5,33,0,1,0,1]);adts.copy(pes,14);const a=payloadPacket(pes.subarray(0,15),true,0),b=payloadPacket(pes.subarray(15),false,1);const expected=Buffer.from(b);expected[188-(pes.length-15)]|=8;const stats=newJitStats(),out=await collect(normalizeJitAudio(Readable.from([a,b]),stats,2989));assert.deepEqual(out,[a,expected]);assert.equal(stats.audioFrames,1);});
+
+test('high grid reproduces the verified AVC B1 arguments at the beginning and after Seek',()=>{
+ const seek={requested:1.02,anchor:{pts:0,index:0},firstVideoTicks:92850,audioTrimTicks:92160,minimumTicks:1500,policyFingerprint:'synthetic',preRollSeconds:1.0316666667};
+ for(const origin of [undefined,seek]){
+  const args=jitArguments('synthetic.mov',1500,3,origin,undefined,undefined,{receiverCfr:COMMON_AVC_CFR,avcFrameRate:'60000/1001'});
+  for(const [key,value] of Object.entries({'-profile:v':'high','-level:v':'4.2','-g':'120','-bf':'1','-refs':'2','-b:v':'8M','-maxrate':'10M','-bufsize':'10M','-muxrate':'12000000','-enc_time_base:v':'1001/60000','-fps_mode':'passthrough',
+   '-x264-params':'nal-hrd=vbr:force-cfr=1:aud=1:repeat-headers=1:scenecut=0:rc-lookahead=12:b-pyramid=none:b-adapt=0'})){
+   assert.ok(args.includes(key),key);
+   assert.equal(args[args.indexOf(key)+1],value,key);
+  }
+  for(const key of ['-keyint_min','-force_key_frames','-forced-idr'])assert.ok(!args.includes(key),key);
+  assert.match(args[args.indexOf('-vf')+1],/fps=60000\/1001:round=near/);
+ }
+});
+
+test('the PES parser tracks the max display PTS for B1 and still rejects B1 on the B0 path',async()=>{
+ const writeClock=(value:number,tag:number)=>Buffer.from([
+  tag*16+((Math.floor(value/2**30)&7)<<1)+1,(value>>>22)&255,((value>>>14)&254)|1,(value>>>7)&255,((value&127)<<1)|1
+ ]);
+ const packet=(t:number,d:number,cc:number)=>{
+  const clocks=t===d?writeClock(t,2):Buffer.concat([writeClock(t,3),writeClock(d,1)]);
+  const header=Buffer.from([0,0,1,224,0,0,128,t===d?128:192,clocks.length]);
+  const ts=payloadPacket(Buffer.concat([header,clocks]),true,cc);
+  ts[2]=0;
+  return ts;
+ };
+ const packets=[packet(1502,0,0),packet(4505,1502,1),packet(3004,3004,2)];
+ const stats=newJitStats();
+ assert.deepEqual(await collect(normalizeJitAudio(Readable.from(packets),stats,1500,{avcB1:true})),packets);
+ assert.equal(stats.firstVideoPts,1502);
+ assert.equal(stats.lastVideoPts,4505);
+ assert.equal(stats.videoPictures,3);
+ await assert.rejects(collect(normalizeJitAudio(Readable.from(packets),newJitStats(),1500)),/B0 expected/);
+ await assert.rejects(collect(normalizeJitAudio(Readable.from(packets.slice(0,2)),newJitStats(),1500,{avcB1:true})),/Unfilled/);
+ const corrupt=Buffer.from(packets[0]);
+ corrupt[5+corrupt[4]+14]&=~1; // Clear the first DTS marker bit.
+ await assert.rejects(collect(normalizeJitAudio(Readable.from([corrupt]),newJitStats(),1500,{avcB1:true})),/Invalid AVC B1 video PES clock/);
+ let delivered=0;
+ for await(const _ of normalizeJitAudio(Readable.from(packets.slice(0,2)),newJitStats(),1500,{avcB1:true})){
+  if(++delivered===2)break;
+ }
+ assert.equal(delivered,2,'Cancellation does not impose a natural EOF requirement');
+});

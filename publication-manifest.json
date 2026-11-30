@@ -90,6 +90,8 @@
     "packaging/node-runtime-lock.json",
     "packaging/playback-compatibility-gate.mjs",
     "packaging/playback-compatibility-gate.test.mjs",
+    "packaging/portable-lock.mjs",
+    "packaging/portable-lock.test.mjs",
     "packaging/public-information.test.mjs",
     "packaging/release-notes/0.4.1.md",
     "packaging/release-notes/0.4.2.md",
@@ -126,6 +128,8 @@
     "src/audit-cadence-quantization.ts",
     "src/automatic-jit-client.ts",
     "src/automatic-wmapro-input.ts",
+    "src/avc-5994-jit.ts",
+    "src/avc-5994-presentation.ts",
     "src/avc-http-control.ts",
     "src/avc-picture-patterns.ts",
     "src/avc-picture-trial.ts",
@@ -304,6 +308,7 @@
     "test/automatic-jit-client.test.ts",
     "test/automatic-recording-inventory.test.ts",
     "test/automatic-wmapro-input.test.ts",
+    "test/avc-5994-presentation.test.ts",
     "test/avc-compatibility-deployment.test.ts",
     "test/avc-frame-rate-http.test.ts",
     "test/avc-frame-rate-ui.test.ts",
@@ -500,14 +505,14 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "0120298cfe64ca4de8361ea3b43a6b7fdaf4e7ad100ef99d374692b96fba4977"
+      "sha256": "1542516797f65f1d458f9b0a44aee77a259893cb3460834972c52eb81d407e64"
     },
     "CHANGELOG.md": {
       "models": [
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "818e92c025805455a8a431af4c7643ec33ffec27e450b24a794c4db88edfe05d"
+      "sha256": "9a4ad3ce0a8b93121fd66c0da9039ed47395c7d461c158e76f077705882cbbd5"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [

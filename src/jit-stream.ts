@@ -1,3 +1,5 @@
+import {AVC_5994_JIT} from './avc-5994-jit.js';
+import {Avc5994Presentation} from './avc-5994-presentation.js';
 import {hdrSpatialFilter,type HdrNormalizationPlan} from './hdr-normalization.js';
 import {AAC_ORIGIN_FILTER} from './mp4-aac-origin.js';
 import type {DisplayGeometry} from './display-geometry.js';
@@ -26,10 +28,10 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
  if(fixedGrid)assert.ok(!clock&&minimumTicks<=Math.floor(avcFrameTicks(frameRate)),'CFR grid must satisfy the target removal interval');
  const a=negativeControlVideoArguments(source,'pipe:1',1,seconds);
  if(transforms.cameraTsTimeline)a.splice(a.indexOf('-copyts')+1,0,'-start_at_zero');
- if(frameRate==='60000/1001'){a[a.indexOf('-level:v')+1]='4.2';a[a.indexOf('-x264-params')+1]+=':fps=60000/1001';}a.splice(a.indexOf('-frames:v'),2);a.splice(a.indexOf('-an'),1);
+ const highGrid=frameRate==='60000/1001';a.splice(a.indexOf('-frames:v'),2);a.splice(a.indexOf('-an'),1);
  if(!fixedGrid)a[a.indexOf('-vf')+1]=`select='isnan(prev_selected_t)+gte(round(t*90000)-round(prev_selected_t*90000),${minimumTicks})',`+a[a.indexOf('-vf')+1];
  a[a.indexOf('-mpegts_copyts')+1]='0';a[a.indexOf('-muxdelay')+1]=String(ENCODE_RECIPE.muxdelay);
- a.splice(a.indexOf('-f'),0,'-map','0:a:0','-c:a','aac','-profile:a','mpeg2_aac_low','-aac_pns','0','-ar','48000','-ac','2','-b:a','192k','-streamid','0:256','-streamid','1:257','-muxrate',String(ENCODE_RECIPE.muxrate),'-output_ts_offset',String(ENCODE_RECIPE.commonShiftTicks/90000-2*ENCODE_RECIPE.muxdelay),'-flush_packets','1');
+ a.splice(a.indexOf('-f'),0,'-map','0:a:0','-c:a','aac','-profile:a','mpeg2_aac_low','-aac_pns','0','-ar','48000','-ac','2','-b:a','192k','-streamid','0:256','-streamid','1:257','-muxrate',String(highGrid?AVC_5994_JIT.muxrate:ENCODE_RECIPE.muxrate),'-output_ts_offset',String(ENCODE_RECIPE.commonShiftTicks/90000-2*ENCODE_RECIPE.muxdelay),'-flush_packets','1');
  if(transforms.audioStreamIndex!==undefined){assert.ok(Number.isSafeInteger(transforms.audioStreamIndex)&&transforms.audioStreamIndex>=0);const map=a.findIndex((x,i)=>x==='-map'&&a[i+1]==='0:a:0');assert.ok(map>=0);a[map+1]='0:'+transforms.audioStreamIndex;}
  if(seek){
   if(!seek.decodeFromStart)a.splice(a.indexOf('-i'),0,'-ss',String(Math.max(0,seek.anchor.pts/90000-.001)));
@@ -94,6 +96,17 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
    a[vf]=a[vf].replace(spatial,fps+','+spatial)+`,trim=end=${seconds}`;
   }else a[a.indexOf('-vf')+1]+=','+fps+`,trim=end=${seconds}`;
  }
+ if(highGrid){
+  const recipe=AVC_5994_JIT;
+  a[a.indexOf('-profile:v')+1]=recipe.profile.toLowerCase();
+  a[a.indexOf('-level:v')+1]=String(recipe.level/10);
+  a[a.indexOf('-bf')+1]=String(recipe.bFrames);
+  a[a.indexOf('-refs')+1]=String(recipe.refs);
+  a[a.indexOf('-g')+1]=String(recipe.gop);
+  a[a.indexOf('-enc_time_base:v')+1]=recipe.timeBase;
+  a[a.indexOf('-x264-params')+1]=recipe.x264;
+  for(const option of ['-keyint_min','-force_key_frames','-forced-idr'])a.splice(a.indexOf(option),2);
+ }
  return a;
 }
 export async function* tsPackets(input:AsyncIterable<Buffer>){let carry:Buffer=Buffer.alloc(0);for await(const c of input){const b=Buffer.concat([carry,c]);let i=0;for(;i+188<=b.length;i+=188){assert.equal(b[i],0x47);assert.equal(b[i+1]&128,0);yield Buffer.from(b.subarray(i,i+188));}carry=Buffer.from(b.subarray(i));}assert.equal(carry.length,0,'Partial TS packet');}
@@ -101,7 +114,8 @@ const pts=(b:Buffer)=>((b[0]>>1)&7)*2**30+b[1]*2**22+(b[2]>>1)*2**15+b[3]*2**7+(
 /** Keep at most one AAC PES plus intervening TS packets. Reuse aribts payload parsing.
  * MPEG-TS muxer rewrites the ADTS MPEG ID to zero despite MPEG-2 AAC encoder mode.
  * Only the ID bit changes; encoded LC payload, timestamps and packet positions do not. */
-export async function* normalizeJitAudio(input:AsyncIterable<Buffer>,stats:JitStats,minimum:number,options:{videoPid?:number;audioPid?:number;reordered?:boolean;maxReorderTicks?:number;exactVideoDelta?:number;exactVideoRate?:AvcFrameRate}={}){
+export async function* normalizeJitAudio(input:AsyncIterable<Buffer>,stats:JitStats,minimum:number,options:{videoPid?:number;audioPid?:number;reordered?:boolean;maxReorderTicks?:number;exactVideoDelta?:number;exactVideoRate?:AvcFrameRate;avcB1?:boolean}={}){
+ const presentation=options.avcB1?new Avc5994Presentation():undefined;
  let videoRelative=0,videoIndex=0;
  const videoPid=options.videoPid??256,audioPid=options.audioPid??257;
  let queue:Buffer[]=[],parts:{packet:Buffer;offset:number;length:number}[]=[],size=0,expected=0,lastVideo:number|undefined,lastAudio:number|undefined;
@@ -109,12 +123,52 @@ export async function* normalizeJitAudio(input:AsyncIterable<Buffer>,stats:JitSt
  const finish=()=>{const pes=Buffer.concat(parts.map(p=>p.packet.subarray(p.offset,p.offset+p.length)));assert.ok(expected&&size>=expected);assert.equal(pes.readUIntBE(0,3),1);assert.equal(pes[3],0xc0);let at=9+pes[8];assert.ok(at<expected);let frames=0;while(at<expected){assert.ok(at+7<=expected);assert.equal(pes[at],255);assert.equal(pes[at+1]&0xf6,0xf0);assert.equal(pes[at+2]>>6,1);assert.equal((pes[at+2]>>2)&15,3);assert.equal(((pes[at+2]&1)<<2)|(pes[at+3]>>6),2);const n=((pes[at+3]&3)<<11)|(pes[at+4]<<3)|(pes[at+5]>>5);assert.ok(n>=7&&at+n<=expected);let pos=at+1;for(const p of parts){if(pos<p.length){p.packet[p.offset+pos]|=8;break;}pos-=p.length;}at+=n;frames++;}assert.equal(at,expected);stats.audioFrames+=frames;stats.lastAudioFramePts=(lastAudio!+(frames-1)*1920)%2**33;parts=[];size=0;expected=0;};
  for await(const packet of input){const p=new Packet(packet).decode(),payload=p.data_byte;
   if(payload?.length&&[videoPid,audioPid].includes(p.PID)){const cc=packet[3]&15,prev=counters.get(p.PID);if(prev!==undefined)assert.equal(cc,(prev+1)&15,'Generated ES continuity error');counters.set(p.PID,cc);
-   if(p.payload_unit_start_indicator){assert.ok(payload.length>=14&&payload.readUIntBE(0,3)===1);assert.ok(payload[7]&128);const t=pts(payload.subarray(9,14));if(p.PID===videoPid){const d=payload[7]&64?pts(payload.subarray(14,19)):t;if(!options.reordered)assert.equal(d,t,'B0 expected');else assert.ok(modularDelta(t,d,2**33)<=(options.maxReorderTicks??9009),'Video reorder exceeds contract');if(lastVideo!==undefined){const delta=modularDelta(d,lastVideo,2**33);assert.ok(delta>=minimum&&delta<180000,`Video timing invalid: previousDts=${lastVideo}, currentDts=${d}, delta=${delta}, minimum=${minimum}, exclusiveMaximum=180000`);if(options.exactVideoDelta!==undefined)assert.equal(delta,options.exactVideoDelta,'Receiver CFR output grid');if(options.exactVideoRate){videoIndex++;videoRelative+=delta;const expected=avcGridTimestamp(0,videoIndex,options.exactVideoRate);assert.ok(Math.abs(videoRelative-expected)<=1,'Rational CFR output grid drift');}stats.minVideoDelta=Math.min(stats.minVideoDelta??Infinity,delta);}stats.firstVideoPts??=t;if(!options.reordered||stats.lastVideoPts===undefined||modularDelta(t,stats.lastVideoPts,2**33)<2**32)stats.lastVideoPts=t;lastVideo=d;stats.videoPictures++;}else{if(lastAudio!==undefined)assert.ok(modularDelta(t,lastAudio,2**33)>0);stats.firstAudioPts??=t;stats.lastAudioPts=t;lastAudio=t;}}
+   if(p.payload_unit_start_indicator){
+    assert.ok(payload.length>=14&&payload.readUIntBE(0,3)===1);
+    assert.ok(payload[7]&128);
+    const t=pts(payload.subarray(9,14));
+    if(p.PID===videoPid){
+     const hasDts=!!(payload[7]&64);
+     if(presentation){
+      const validClock=(at:number,tag:number)=>payload[at]>>4===tag&&
+        (payload[at]&payload[at+2]&payload[at+4]&1)===1;
+      assert.ok(payload[3]===224&&payload[8]>=(hasDts?10:5)&&
+        payload.length>=(hasDts?19:14)&&validClock(9,hasDts?3:2)&&(!hasDts||validClock(14,1)),
+        'Invalid AVC B1 video PES clock');
+     }
+     const d=hasDts?pts(payload.subarray(14,19)):t;
+     if(!presentation){
+      if(!options.reordered)assert.equal(d,t,'B0 expected');
+      else assert.ok(modularDelta(t,d,2**33)<=(options.maxReorderTicks??9009),'Video reorder exceeds contract');
+     }
+     if(lastVideo!==undefined){
+      const delta=modularDelta(d,lastVideo,2**33);
+      assert.ok(delta>=minimum&&delta<180000,
+        `Video timing invalid: previousDts=${lastVideo}, currentDts=${d}, delta=${delta}, minimum=${minimum}, exclusiveMaximum=180000`);
+      if(options.exactVideoDelta!==undefined)assert.equal(delta,options.exactVideoDelta,'Receiver CFR output grid');
+      if(options.exactVideoRate&&!presentation){
+       videoIndex++;videoRelative+=delta;
+       const expected=avcGridTimestamp(0,videoIndex,options.exactVideoRate);
+       assert.ok(Math.abs(videoRelative-expected)<=1,'Rational CFR output grid drift');
+      }
+      stats.minVideoDelta=Math.min(stats.minVideoDelta??Infinity,delta);
+     }
+     stats.firstVideoPts??=t;
+     if(presentation)stats.lastVideoPts=presentation.add(t,d);
+     else if(!options.reordered||stats.lastVideoPts===undefined||modularDelta(t,stats.lastVideoPts,2**33)<2**32)stats.lastVideoPts=t;
+     lastVideo=d;
+     stats.videoPictures++;
+    }else{
+     if(lastAudio!==undefined)assert.ok(modularDelta(t,lastAudio,2**33)>0);
+     stats.firstAudioPts??=t;stats.lastAudioPts=t;lastAudio=t;
+    }
+   }
   }
   if(p.PID===audioPid&&payload?.length){if(p.payload_unit_start_indicator){assert.equal(parts.length,0,'Incomplete audio PES');expected=payload.readUInt16BE(4)+6;assert.ok(expected>6&&expected<=65541);}assert.ok(expected,'Orphan AAC payload');parts.push({packet,offset:188-payload.length,length:payload.length});size+=payload.length;}
   if(parts.length){queue.push(packet);assert.ok(queue.length*188<=2*1024*1024,'AAC PES buffering limit');stats.maxHeldBytes=Math.max(stats.maxHeldBytes,queue.length*188);if(size>=expected){finish();yield* queue;queue=[];}}
   else yield packet;
  }
+ presentation?.finish();
  assert.equal(parts.length,0,'Audio PES truncated');assert.equal(queue.length,0);
 }
 /** One-PCR lookahead; no complete index or complete output is required. */

@@ -1,3 +1,20 @@
+# v0.6.0-rc.6
+
+- 1080p59.94 CFRの共通AVC JITをHigh L4.2・参照2・固定B1・先読み12へ更新し、周期的な映像停止を改善しました。先読みによる画質改善をPCで確認しました。
+- 符号化順のDTSと表示順のPTSを個別に監査し、B画像の並べ替え、映像終端、音声同期、TimeSeekを扱います。高fps経路のTS多重化は12.0Mbpsです。
+- Windows異常終了後の残存ロックはPID・開始時刻・実行元を照合します。同時起動を排他し、所有者を確認できないときは起動・停止を拒否します。
+
+## 確認済みの範囲
+
+SDR 59.94p、HDR HLG 59.94pと60.000p入力の全編実HTTP、TimeSeek、独立復号をPCで検証しました。代表受信機の通常DMPでは製品版のSDRとHDRの全編再生が良好で、サーバーではアンダーラン0でした。
+
+## 既知の制限
+
+- 59.94pのまれな途中停止の完全解消は未確認です。HDR 60pの単独実時間処理はPCで確認しましたが、CPUなどの並行負荷に対する余裕は小さく、フレームレートによらない突発的な供給不足も既知です。
+- 一部受信機では全編再生後に終了エラーが出ます。既存課題として扱い、今回の60p再生の判定から除外しています。
+- AVC_TS_JP_AAC_Tの高fps出力への規範適合性は未確認です。製品版TimeSeekはPC検証済みで、今回の実機では個別の画面結果は未確認です。
+- カタログワーカーの回帰試験に、前の候補でも再現する停滞があります。
+
 # v0.6.0-rc.5
 
 - Select the common AVC output cadence from eligible input PTS by default. Use 1080p59.94 for eligible high-rate HDR and SDR, and keep the established 29.97p output for ordinary 30p sources.

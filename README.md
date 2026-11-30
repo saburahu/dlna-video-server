@@ -1,6 +1,6 @@
 HDR runtime: Private bundles one FFmpeg 8.1.2 full; Public selects one external full build. No separate 7.1.1 colour path is needed. See packaging/HDR-INSTALL.md.
 
-> Development candidate: **v0.6.0-rc.5**. Published v0.5.0 remains unchanged. See [HDR installation](packaging/HDR-INSTALL.md) for the unified FFmpeg runtime and GPU requirements.
+> Development candidate: **v0.6.0-rc.6**. Published v0.5.0 remains unchanged. See [HDR installation](packaging/HDR-INSTALL.md) for the unified FFmpeg runtime and GPU requirements.
 
 v0.5.0の正式版です。[59.94p自動選択・更新方法・既知の制限](packaging/release-notes/0.5.0.md)。
 
@@ -72,3 +72,7 @@ TVから見えない場合はDiagnose.cmdを実行してください。Windows�
 
 互換性プロファイルと入力の技術条件から通常CFRを自動選択します。VFR系受信機の既存処理は維持します。
 [対応条件・安全監査・検証範囲](REGZA_CONTAINER_CFR.md)を確認してください。診断A/B機能は通常版に含めません。
+
+## v0.6.0-rc.6 配布候補
+
+変更内容と既知の制限は [変更履歴](CHANGELOG.md) を参照してください。既存の29.97p、VFR、インターレース、MPEG-2、録画TSの配信経路は継続します。

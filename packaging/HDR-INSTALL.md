@@ -1,4 +1,4 @@
-# HDR runtime — v0.6.0-rc.5
+# HDR runtime — v0.6.0-rc.6
 
 ## One FFmpeg installation
 

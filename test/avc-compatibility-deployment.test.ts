@@ -6,6 +6,7 @@ test('5994 compatibility is explicit deployment opt-in, immutable and independen
  const f=fixture(),before=JSON.stringify(f);assert.equal(avc5994CompatibilityInput(f.config,f.runtime).config,f.config);
  const selected=avc5994CompatibilityInput(f.config,f.runtime,true);
  assert.equal(selected.config.avcFrameRate,'60000/1001');assert.equal(selected.runtime!.avcOutputExperiment,'legacy-jp-lan');
+ assert.equal(selected.runtime!.reference.policy.profiles[0].video.value.profile,'High');
  assert.equal(selected.runtime!.reference.policy.profiles[0].video.value.level,42);assert.equal(selected.runtime!.reference.policy.profiles[0].video.value.timing.constraint.maxMBPS,522240);
  assert.equal(selected.runtime!.clientTrial!.automaticEvidence,undefined);assert.notEqual(selected.runtime!.clientTrial!.recipeFingerprint,'original');assert.equal(JSON.stringify(f),before);
  f.runtime.probe.streams[0].r_frame_rate='60000/1001';f.runtime.probe.streams[0].avg_frame_rate='60000/1001';assert.equal(avc5994CompatibilityInput(f.config,f.runtime,true).config.avcFrameRate,'60000/1001');

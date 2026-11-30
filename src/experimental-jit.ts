@@ -1,3 +1,4 @@
+import {AVC_5994_JIT} from './avc-5994-jit.js';
 import {receiverAvcFrameRate,createAvcFrameRateSettings,type ReceiverAvcFrameRate} from './receiver-avc-frame-rate.js';
 import {jitPlaybackProbe} from './mov-audio-selection.js';
 import {inspectMovDisplayHeader} from './mov-display-header.js';
@@ -148,8 +149,9 @@ function avc5994Profile(profile:ShadowPolicy['profiles'][number]|undefined,probe
  if(!profile||profile.id!=='legacy-jp-observed'||profile.video.value.level!==40||profile.transport.value.profileName!=='AVC_TS_JP_AAC_T'||
     receiverCfr!==COMMON_AVC_CFR||dualAudio||clock||!avcHighRateEligible(probe))return;
  const high=structuredClone(profile);
- high.video.value.level=42;
- high.video.value.timing.id='compatibility-main42-5994';
+ high.video.value.profile=AVC_5994_JIT.profile;
+ high.video.value.level=AVC_5994_JIT.level;
+ high.video.value.timing.id=AVC_5994_JIT.revision;
  high.video.value.timing.constraint.maxMBPS=522240;
  return high;
 }
@@ -234,8 +236,8 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     const avc=avcState(p,cap);
     const highCandidate=avcHighRateCandidate(entry.lightweightProbe);
     const baseBinding=!mpeg2&&(deps.avc5994Compatibility||avc.configured||avc.enabled&&highCandidate)?snapshotHash(JSON.stringify({
-      base:p._admission?.binding,compatibility:deps.avc5994Compatibility?'jp-1080p5994-v1':avc.revision,
-      ...(avc.enabled&&highCandidate?{outputSelection:'input-cadence-5994-v1'}:{})
+      base:p._admission?.binding,compatibility:deps.avc5994Compatibility?AVC_5994_JIT.revision:avc.revision,
+      ...(avc.enabled&&highCandidate?{outputSelection:AVC_5994_JIT.revision}:{})
     })):p._admission?.binding;
     const binding=wmaInputBinding(baseBinding,scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,entry.lightweightProbe));
     if(!mpeg2&&cameraTsInput(entry.lightweightProbe)){
@@ -491,7 +493,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         preparing.add(remote);
         let runtime: Runtime;
         try {
-          const key = snapshotHash(JSON.stringify({ fingerprint: entry.fingerprint, policy: p.policy, target: p.targetProfile, avc5994Compatibility:!!deps.avc5994Compatibility, avcOutputRevision:authorization.revision, avcFrameRate:highProfile?'60000/1001':undefined, deviceId:cap.deviceId,controlUrl:cap.controlUrl, receiverCfr, ...(fieldTrial?{mpeg2FieldMode:productFields?MPEG2_TEMPORAL_FIELDS_POLICY:'loopback-trial'}:{}), dualAudio:dual.plan, clientTrial:trial, sinkHash: cap.sinkHash,...(timingMode!=='original'?{timingChoice:{key:chosen.key,clock:chosen.clock}}:{}) }));
+          const key = snapshotHash(JSON.stringify({ fingerprint: entry.fingerprint, policy: p.policy, target: p.targetProfile, avc5994Compatibility:!!deps.avc5994Compatibility, avcOutputRevision:authorization.revision, avcFrameRate:highProfile?'60000/1001':undefined, avcRecipe:highProfile?AVC_5994_JIT.revision:undefined, deviceId:cap.deviceId,controlUrl:cap.controlUrl, receiverCfr, ...(fieldTrial?{mpeg2FieldMode:productFields?MPEG2_TEMPORAL_FIELDS_POLICY:'loopback-trial'}:{}), dualAudio:dual.plan, clientTrial:trial, sinkHash: cap.sinkHash,...(timingMode!=='original'?{timingChoice:{key:chosen.key,clock:chosen.clock}}:{}) }));
           for (const [id, old] of sessions) {
             if (id.startsWith(remote + '/') && (id !== sessionId || old.key !== key)) { await old.runtime.stop(); sessions.delete(id); }
             else if (!requests.has(id.slice(0,id.indexOf('/'))) && !old.runtime.status().active && id !== sessionId) sessions.delete(id);
