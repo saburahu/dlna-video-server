@@ -28,7 +28,7 @@ test('natural audio endpoint differs from video: explicit source evidence, no si
  assert.equal(sourceAudioEndpoint({streams:[{codec_type:'audio'}]}),undefined);
  const s={...newJitStats(),videoPictures:30,audioFrames:45,pcrIntervals:10,firstVideoPts:ENCODE_RECIPE.commonShiftTicks+99*90000,lastVideoPts:ENCODE_RECIPE.commonShiftTicks+99.99*90000,firstAudioPts:ENCODE_RECIPE.commonShiftTicks+99*90000,lastAudioFramePts:ENCODE_RECIPE.commonShiftTicks+99.76*90000-1920};
  assert.throws(()=>validateJitSegmentEnd(s,99,100),/endpoint/);
- assert.ok(Math.abs(validateJitSegmentEnd(s,99,100,99.76).audioEnd-99.76)<1e-9);
+ assert.ok(Math.abs(validateJitSegmentEnd(s,99,100,99.76).audioEnd!-99.76)<1e-9);
  assert.throws(()=>validateJitSegmentEnd({...s,lastAudioFramePts:s.lastAudioFramePts!-9000},99,100,99.76),/endpoint/);
 });
 test('library pagination preserves TS prefix and applies bounded catalog offset',()=>{

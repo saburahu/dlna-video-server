@@ -4,7 +4,7 @@ import {jitPlaybackProbe} from './mov-audio-selection.js';
 import {inspectMovDisplayHeader} from './mov-display-header.js';
 import {audioCopyPlan,audioCopyRequest,AUDIO_COPY_PROFILE,AUDIO_COPY_PROTOCOL,type AudioCopyPlan} from './audio-copy-plan.js';
 import {createAudioCopyRuntime} from './audio-copy-runtime.js';
-import {hdrNormalizationPlan} from './hdr-normalization.js';
+import {needsHdrAacConfig,hdrNormalizationPlan} from './hdr-normalization.js';
 import {inputFacts,movInputIssue,movGeometryPlan} from './input-facts.js';
 import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
@@ -34,7 +34,7 @@ import { execute, ffprobe,ffmpeg } from './prepare-executor.js';
 import {inspectMp4AacOrigin,mp4AacOriginCandidate,MP4_AAC_ORIGIN} from './mp4-aac-origin.js';
 import { createJitServer, JIT_FEATURES, JIT_PROTOCOL } from './jit-server.js';
 import { minimumRemovalTicks } from './cadence-normalization.js';
-import { seekCheckpoints, resolveJitSeek, JitSeekUnavailableError, jitSeekFailureStatus } from './jit-seek.js';
+import { seekCheckpoints, resolveJitSeek, jitPresentationStart, JitSeekUnavailableError, jitSeekFailureStatus } from './jit-seek.js';
 import { parseTimeSeek, timeSeekErrorStatus } from './time-seek.js';
 import {catalogJitCandidate} from './catalog-jit-candidate.js';
 import {chooseJitTiming,rejectJitTiming,type JitTimingMode} from './jit-timing-policy.js';
@@ -101,6 +101,16 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
     probe.inputPictureStructureEvidence={status:'stream-header',reference:'HEVC SPS field_seq_flag / frame_field_info_present_flag; no decode',scope:'coded picture structure; source scan remains unknown'};headerProbe=true;
   }
   if(/\.mov$/i.test(fingerprint.path)&&probe.streams?.some((s:any)=>s.codec_type==='video'&&(s.color_transfer==='arib-std-b67'||s.side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix')))&&(probe.movDisplayHeader?.version!==1||probe.movDisplayHeader?.issue==='clean-aperture-unverified'||probe.streams.filter((s:any)=>s.codec_type==='audio').length>1&&!probe.movDisplayHeader?.audioFacts)){probe.movDisplayHeader=await inspectMovDisplayHeader(fingerprint,signal);headerProbe=true;}
+  if(probe.movDisplayHeader?.version===1&&needsHdrAacConfig(probe)){
+    const audio=probe.streams.find((s:any)=>s.codec_type==='audio');
+    const result=await execute(ffprobe(),['-v','error','-probesize','4194304','-analyzeduration','2000000','-select_streams','a','-show_streams','-show_data','-show_entries','stream=index,extradata','-of','json',fingerprint.path],{windowsHide:true,timeout:10000,maxBuffer:256*1024,signal});
+    const configs=JSON.parse(result.stdout).streams;
+    const config=configs?.find((s:any)=>s.index===audio.index)?.extradata;
+    // Exact two-byte MPEG-4 AudioSpecificConfig: AAC-LC stereo, 1024 samples, no extensions.
+    const expected=Number(audio.sample_rate)===44100?'1210':'1190';
+    audio.aacLcConfig=typeof config==='string'&&/^\s*00000000: ([\da-f]{4})\s{2,}[^\r\n]*\s*$/i.exec(config)?.[1]?.toLowerCase()===expected;
+    headerProbe=true;
+  }
   if(mp4AacOriginCandidate(probe)){
     const binaries=[ffmpeg(),ffprobe()];
     const versions=await Promise.all(binaries.map(async file=>{
@@ -485,7 +495,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
             const seekTiming=highProfile?highProfile.video.value.timing:timing;
             const minimum = minimumRemovalTicks(seekTiming.constraint).minimumTicks;
             const seek = mpeg2 ? mpeg2Seek(range.start) : await deps.resolveSeek(entry.fingerprint.path, await deps.checkpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(highProfile?{timing:seekTiming,avcFrameRate:'60000/1001'}:chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock,preparationSignal(),Math.min(duration,range.start+3)), range.start,preparationSignal());
-            actual = Math.min(seek.firstVideoTicks, seek.audioTrimTicks - 1920) / 90000;
+            actual = jitPresentationStart(seek,!mpeg2&&playbackProbe.streams?.every((s:any)=>s.codec_type!=='audio')===true);
           }
           check();res.writeHead(200, { 'Content-Type': 'video/vnd.dlna.mpeg-tts', 'Accept-Ranges': 'none', 'contentFeatures.dlna.org': mpeg2?MPEG2_JIT_FEATURES:JIT_FEATURES, 'transferMode.dlna.org': 'Streaming', 'TimeSeekRange.dlna.org': `npt=${Math.max(0, actual).toFixed(6)}-${(range.end ?? duration).toFixed(6)}/${duration.toFixed(6)}` }); res.end(); return;
         }

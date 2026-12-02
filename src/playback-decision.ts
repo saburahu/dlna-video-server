@@ -101,6 +101,7 @@ export function decidePlayback(input: {
     }
     if (source.transport.seek !== t.seek) add('seek-contract', `${source.transport.seek} -> ${t.seek}`);
     let videoChange = false;
+    if (source.video.fullRange&&t.framing==='jp-content-packet'&&v.codec==='h264') { add('video-format-normalization','Full range -> limited range'); videoChange = true; }
     if (source.video.codec !== v.codec) { add('video-codec', `${source.video.codec} -> ${v.codec}`); videoChange = true; }
     for (const key of ['codedWidth', 'codedHeight'] as const) {
       if (source.video[key] === undefined) unknowns.push(`source video ${key} unknown`);

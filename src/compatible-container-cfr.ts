@@ -1,6 +1,7 @@
 import {hdrNormalizationPlan,hdrObservedHighCfr} from './hdr-normalization.js';
-import {headerFrameRate,observedProgressive60Cadence,resolvedDisplayCadence,singleVideo} from './display-cadence.js';
+import {headerFrameRate,observedAvcSampling,observedProgressive60Cadence,resolvedDisplayCadence,singleVideo} from './display-cadence.js';
 import {cameraTsInput} from './camera-ts-input.js';
+import {displayGeometry} from './display-geometry.js';
 /** Video cadence eligibility for the measured container/decoder combinations.
  * This does not admit a source, enroll audio, or assert clean decoded pixels.
  * The normal JIT/source/receiver gates and pre-fps runtime audit remain required. */
@@ -28,7 +29,15 @@ export const COMMON_AVC_CFR='common-avc-30000-1001-grid-v2' as const;
 /** Select a fixed AVC grid from the source-versioned catalog snapshot. */
 export function commonAvcCadence(probe:any,avc:boolean,allowHigh=false):typeof COMMON_AVC_CFR|undefined {
  return avc&&(resolvedDisplayCadence(probe)==='low'||hdrObservedHighCfr(probe)||cameraTsInput(probe)||
-  allowHigh&&avcHighRateEligible(probe))?COMMON_AVC_CFR:undefined;
+  (verifiedOrientedMov(probe)||hdrNormalizationPlan(probe)?.sampleFromPts||(probe?.displayCadence?.timing==='short'&&singleVideo(probe)?.color_range==='pc'&&probe?.streams?.every((s:any)=>s.codec_type!=='audio')===true))&&observedAvcSampling(probe?.displayCadence)||
+  (allowHigh||verifiedOrientedMov(probe))&&avcHighRateEligible(probe))?COMMON_AVC_CFR:undefined;
+}
+
+function verifiedOrientedMov(probe:any,video=singleVideo(probe)):boolean {
+ // Only the MOV probe produces the bounded track header required for explicit rotation.
+ if(probe?.movDisplayHeader?.version!==1||probe.movDisplayHeader.issue)return false;
+ const plan=displayGeometry(video,probe.movDisplayHeader).plan;
+ return !!plan&&plan.rotation!==0;
 }
 
 /** Header-only hint for URL binding and reservation, never sufficient for selection. */
@@ -36,13 +45,21 @@ export function avcHighRateCandidate(probe:any):boolean {
  if(!String(probe?.format?.format_name).split(',').some(format=>format==='mp4'||format==='matroska'))return false;
  if(hdrNormalizationPlan(probe)?.temporalConversion)return true;
  const video=singleVideo(probe),rate=headerFrameRate(video?.r_frame_rate),average=headerFrameRate(video?.avg_frame_rate);
- return !!video && (rate===60000/1001||rate===60) && average!==undefined && average>=55&&average<=61 &&
-  ['h264','hevc'].includes(video.codec_name)&&video.field_order==='progressive'&&video.pix_fmt==='yuv420p' &&
+ const oriented=verifiedOrientedMov(probe,video);
+ const progressive=video?.field_order==='progressive'||oriented&&video?.codec_name==='hevc'&&!video.field_order&&probe.inputPictureStructure==='frame-sequence';
+ return !!video && rate!==undefined && average!==undefined && average>=55 &&
+  (rate===60000/1001||rate===60 ? average<=61 : oriented&&rate>60&&average>61) &&
+  ['h264','hevc'].includes(video.codec_name)&&progressive&&video.pix_fmt==='yuv420p' &&
   video.color_range==='tv'&&[video.color_space,video.color_primaries,video.color_transfer].every(value=>value==='bt709') &&
-  !video.tags?.rotate&&!video.side_data_list?.some((item:any)=>/display matrix|dovi|mastering display|content light/i.test(item.side_data_type??'')) &&
+  (oriented||!video.tags?.rotate&&!video.side_data_list?.some((item:any)=>/display matrix/i.test(item.side_data_type??''))) &&
+  !video.side_data_list?.some((item:any)=>/dovi|mastering display|content light/i.test(item.side_data_type??'')) &&
   probe.streams.filter((stream:any)=>stream.codec_type==='audio').length===1;
 }
 
 export function avcHighRateEligible(probe:any):boolean {
- return avcHighRateCandidate(probe)&&observedProgressive60Cadence(probe.displayCadence);
+ if(!avcHighRateCandidate(probe))return false;
+ if(observedProgressive60Cadence(probe.displayCadence))return true;
+ const rate=headerFrameRate(singleVideo(probe)?.r_frame_rate),e=probe.displayCadence;
+ return !!(rate&&rate>60&&verifiedOrientedMov(probe)&&observedAvcSampling(e)&&e.timing==='dense'&&
+  e.frames>=90&&e.intervals?.dense===e.frames-1&&(e.frames-1)/e.spanSeconds>61);
 }

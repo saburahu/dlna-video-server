@@ -17,7 +17,7 @@ const require=createRequire(import.meta.url);
 const Packet=require('aribts/lib/packet') as new(b:Buffer)=>{decode():{PID:number;payload_unit_start_indicator:number;data_byte?:Buffer}};
 export interface JitStats {packets:number;audioFrames:number;videoPictures:number;pcrIntervals:number;maxPcrMs:number;ttsWraps:number;firstPcr?:number;lastPcr?:number;firstVideoPts?:number;lastVideoPts?:number;firstAudioPts?:number;lastAudioPts?:number;lastAudioFramePts?:number;minVideoDelta?:number;maxHeldBytes:number}
 export const newJitStats=():JitStats=>({packets:0,audioFrames:0,videoPictures:0,pcrIntervals:0,maxPcrMs:0,ttsWraps:0,maxHeldBytes:0});
-export interface JitSourceTransforms {cameraTsTimeline?:boolean;avcFrameRate?:AvcFrameRate;audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
+export interface JitSourceTransforms {videoOnly?:boolean;cameraTsTimeline?:boolean;avcFrameRate?:AvcFrameRate;audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
 export function jitArguments(source:string,minimumTicks:number,seconds:number,seek?:JitSeekPlan,clock?:QuantizedTimingPolicy,encoderNominalRate?:string,transforms:JitSourceTransforms={}){
  assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0&&seconds>0&&Number.isFinite(seconds));
  // A fixed output grid enforces the removal interval itself. Thinning source
@@ -31,7 +31,8 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
  const highGrid=frameRate==='60000/1001';a.splice(a.indexOf('-frames:v'),2);a.splice(a.indexOf('-an'),1);
  if(!fixedGrid)a[a.indexOf('-vf')+1]=`select='isnan(prev_selected_t)+gte(round(t*90000)-round(prev_selected_t*90000),${minimumTicks})',`+a[a.indexOf('-vf')+1];
  a[a.indexOf('-mpegts_copyts')+1]='0';a[a.indexOf('-muxdelay')+1]=String(ENCODE_RECIPE.muxdelay);
- a.splice(a.indexOf('-f'),0,'-map','0:a:0','-c:a','aac','-profile:a','mpeg2_aac_low','-aac_pns','0','-ar','48000','-ac','2','-b:a','192k','-streamid','0:256','-streamid','1:257','-muxrate',String(highGrid?AVC_5994_JIT.muxrate:ENCODE_RECIPE.muxrate),'-output_ts_offset',String(ENCODE_RECIPE.commonShiftTicks/90000-2*ENCODE_RECIPE.muxdelay),'-flush_packets','1');
+ const audioOutput=transforms.videoOnly?[]:['-map','0:a:0','-c:a','aac','-profile:a','mpeg2_aac_low','-aac_pns','0','-ar','48000','-ac','2','-b:a','192k'];
+ a.splice(a.indexOf('-f'),0,...audioOutput,'-streamid','0:256',...(transforms.videoOnly?[]:['-streamid','1:257']),'-muxrate',String(highGrid?AVC_5994_JIT.muxrate:ENCODE_RECIPE.muxrate),'-output_ts_offset',String(ENCODE_RECIPE.commonShiftTicks/90000-2*ENCODE_RECIPE.muxdelay),'-flush_packets','1');
  if(transforms.audioStreamIndex!==undefined){assert.ok(Number.isSafeInteger(transforms.audioStreamIndex)&&transforms.audioStreamIndex>=0);const map=a.findIndex((x,i)=>x==='-map'&&a[i+1]==='0:a:0');assert.ok(map>=0);a[map+1]='0:'+transforms.audioStreamIndex;}
  if(seek){
   if(!seek.decodeFromStart)a.splice(a.indexOf('-i'),0,'-ss',String(Math.max(0,seek.anchor.pts/90000-.001)));
@@ -39,14 +40,16 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
   a[a.indexOf('-vf')+1]=fixedGrid
    ? `select='gte(round(t*90000),${seek.anchor.pts})',select='gte(round(t*90000),${seek.firstVideoTicks})',`+original
    : `select='gte(round(t*90000),${seek.anchor.pts})*if(isnan(prev_selected_t),${seed===undefined?'1':`gte(round(t*90000)-${seed},${minimumTicks})`},gte(round(t*90000)-round(prev_selected_t*90000),${minimumTicks}))',select='gte(round(t*90000),${seek.firstVideoTicks})',`+original.slice(original.indexOf("',")+2);
-  a.splice(a.indexOf('-f'),0,'-af',`atrim=start=${seek.audioTrimTicks/90000}`);
+  if(!transforms.videoOnly)a.splice(a.indexOf('-f'),0,'-af',`atrim=start=${seek.audioTrimTicks/90000}`);
   a[a.indexOf('-force_key_frames')+1]='expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+2.002))';
  }
  // Same decoded samples and start time; remove bounded container-PTS rounding jitter.
  // Runtime checks ashowinfo before canonicalization and rejects real gaps/drift.
  const audioClock=transforms.reconcileAudioTimeline?'aresample=48000:async=1,aformat=channel_layouts=stereo,asettb=1/48000,ashowinfo,asetpts=STARTPTS+N':(transforms.resample||transforms.channelMix?'aresample=48000,aformat=channel_layouts=stereo,':'')+'asettb=1/48000,ashowinfo,asetpts=STARTPTS+N';
- if(a.includes('-af'))a[a.indexOf('-af')+1]+=','+audioClock;
- else a.splice(a.indexOf('-f'),0,'-af',audioClock);
+ if(!transforms.videoOnly){
+  if(a.includes('-af'))a[a.indexOf('-af')+1]+=','+audioClock;
+  else a.splice(a.indexOf('-f'),0,'-af',audioClock);
+ }
  if(transforms.repairMp4AacOrigin&&(!seek||seek.decodeFromStart)){
   assert.ok(!transforms.reconcileAudioTimeline&&!transforms.resample&&!transforms.channelMix);
   const af=a.indexOf('-af')+1;

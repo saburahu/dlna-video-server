@@ -81,6 +81,12 @@ export function resolvedDisplayCadence(probe: any): DisplayCadence {
   return 'unknown';
 }
 
+/** A bounded progressive PTS sample authorizes resampling; later frames are audited during JIT. */
+export function observedAvcSampling(e?:DisplayCadenceEvidence):boolean {
+ return e?.version===1&&!e.failure&&e.frames>=4&&e.spanSeconds>0&&
+  ['regular','dense','bounded-vfr','short','outside-envelope'].includes(e.timing??'');
+}
+
 /** Bounded opening evidence, with the existing per-frame streaming audit still required. */
 export function observedProgressive60Cadence(e?: DisplayCadenceEvidence): boolean {
   if (e?.version !== 1 || e.failure || e.cadence !== 'high' || e.timing !== 'dense' ||
@@ -133,18 +139,18 @@ export function classifyDisplayCadence(frames: readonly {pts: number; progressiv
   return {...result,timing:bounded?'bounded-vfr':spanSeconds<1?'short':'outside-envelope'};
 }
 
-export async function observeOpeningCadence(file: string, signal?: AbortSignal): Promise<DisplayCadenceEvidence> {
+export async function observeOpeningCadence(file: string, signal?: AbortSignal, maximumFrames:32|96=96): Promise<DisplayCadenceEvidence> {
   try {
     const {stderr} = await execute(ffmpeg(), [
       '-hide_banner', '-nostdin', '-xerror', '-threads', '4',
       '-probesize', '4194304', '-analyzeduration', '2000000', '-i', file,
       '-map', '0:v:0', '-an', '-sn', '-dn', '-filter_threads', '1',
-      '-vf', 'sidedata=mode=delete,showinfo=checksum=0', '-fps_mode', 'passthrough', '-frames:v', '96', '-t', '4', '-f', 'null', '-',
+      '-vf', 'sidedata=mode=delete,showinfo=checksum=0', '-fps_mode', 'passthrough', '-frames:v', String(maximumFrames), '-t', '4', '-f', 'null', '-',
     ], {windowsHide: true, timeout: 3000, maxBuffer: 256 * 1024, signal});
     const timeBase = /config in time_base: (\d+\/\d+)/.exec(stderr);
     const secondsPerTick = headerFrameRate(timeBase?.[1]);
     if (secondsPerTick !== undefined) {
-      const records = [...stderr.matchAll(/\bn:\s*(\d+)\s+pts:\s*(\S+)[^\r\n]*?\bi:(\S)/g)].slice(0, 96);
+      const records = [...stderr.matchAll(/\bn:\s*(\d+)\s+pts:\s*(\S+)[^\r\n]*?\bi:(\S)/g)].slice(0, maximumFrames);
       if (records.every((record, index) => Number(record[1]) === index)) {
         return classifyDisplayCadence(records.map(record => ({
           pts: Number(record[2]) * secondsPerTick, progressive: record[3] === 'P',

@@ -8,11 +8,19 @@ import {observedProgressive60Cadence} from './display-cadence.js';
 export interface HdrNormalizationPlan {
  version:'hlg1000-sdr100-mobius-v1'|'hlg1000-sdr203-bt2446a-v2a';
  input:{codec:'hevc';width:number;height:number;bitDepth:10;chroma:'420';transfer:'arib-std-b67';primaries:'bt2020';matrix:'bt2020nc';range:'tv'};
+ sampleFromPts?:true;
  temporalConversion?:{policy:'hdr-high-pts-to-2997-v1';sourceHeaderRate:string;targetRate:'30000/1001';quality:string};
  fitWidth:number;fitHeight:number;
  referencePeakNits:1000;targetNits:100|203;
  dolbyVision:'absent'|'profile8-ccid4-base-layer-only';
  dynamicMetadataApplied:false;
+}
+/** This bounded metadata check only fills missing single-track HLG AAC evidence. */
+export function needsHdrAacConfig(probe:any):boolean {
+ const streams=probe?.streams??[],audio=streams.filter((s:any)=>s.codec_type==='audio');
+ return audio.length===1&&audio[0].codec_name==='aac'&&!audio[0].profile&&audio[0].aacLcConfig===undefined&&
+  audio[0].channels===2&&audio[0].channel_layout==='stereo'&&[44100,48000].includes(Number(audio[0].sample_rate))&&
+  streams.some((s:any)=>s.codec_type==='video'&&s.color_transfer==='arib-std-b67');
 }
 /** Technical input scope, not a camera/container/name allowlist or receiver proof. */
 export function hdrNormalizationPlan(probe:any):HdrNormalizationPlan|undefined {
@@ -23,9 +31,12 @@ export function hdrNormalizationPlan(probe:any):HdrNormalizationPlan|undefined {
  if(![v.width,v.height].every(n=>Number.isSafeInteger(n)&&n>=2&&n%2===0)||v.width>4096||v.height>2160)return;
  const rate=(s:any)=>{const m=/^(\d+)\/(\d+)$/.exec(String(s));return m&&Number(m[2])>0?Number(m[1])/Number(m[2]):NaN;};
  const high=[60000/1001,60].some(n=>Math.abs(rate(v.r_frame_rate)-n)<.001)&&rate(v.avg_frame_rate)>55&&rate(v.avg_frame_rate)<=61;
- if(!high&&!(rate(v.r_frame_rate)>0&&rate(v.r_frame_rate)<=30.001&&rate(v.avg_frame_rate)>0&&rate(v.avg_frame_rate)<=31))return;
+ const nominal=rate(v.r_frame_rate),average=rate(v.avg_frame_rate);
+ const low=nominal>0&&nominal<=30.001&&average>0&&average<=31;
+ const sampleFromPts=!high&&!low&&probe.movDisplayHeader?.version===1&&nominal>0&&average>0;
+ if(!high&&!low&&!sampleFromPts)return;
  // Unknown spatial/alternative audio tracks are retained as facts but not silently discarded.
- if(audio.length!==1||audio[0].codec_name!=='aac'||audio[0].profile!=='LC'||audio[0].channels!==2||audio[0].channel_layout!=='stereo'||![44100,48000].includes(Number(audio[0].sample_rate)))return;
+ if(audio.length!==1||audio[0].codec_name!=='aac'||!(audio[0].profile==='LC'||(!audio[0].profile&&audio[0].aacLcConfig===true))||audio[0].channels!==2||audio[0].channel_layout!=='stereo'||![44100,48000].includes(Number(audio[0].sample_rate)))return;
  const dv=(v.side_data_list??[]).filter((s:any)=>/dovi/i.test(s.side_data_type??''));
  if(dv.length>1||dv.length&&!(dv[0].side_data_type==='DOVI configuration record'&&dv[0].dv_profile===8&&dv[0].dv_bl_signal_compatibility_id===4&&dv[0].bl_present_flag===1&&dv[0].el_present_flag===0&&dv[0].rpu_present_flag===1))return;
  const geometry=displayGeometry(v,probe.movDisplayHeader);if(geometry.issue||probe.movDisplayHeader?.issue)return;
@@ -34,7 +45,7 @@ export function hdrNormalizationPlan(probe:any):HdrNormalizationPlan|undefined {
  if(sar&&header?.sar&&Math.abs(Number(sar[1])/Number(sar[2])-header.sar[0]/header.sar[1])>1e-4)return;
  const dar=geometry.plan?.displayDar??(sar&&Number(sar[2])>0?v.width*Number(sar[1])/Number(sar[2])/v.height:header?.sar?v.width*header.sar[0]/header.sar[1]/v.height:undefined);
  if(!dar||!Number.isFinite(dar)||dar<1/16||dar>16)return;
- return {...(high?{temporalConversion:{policy:'hdr-high-pts-to-2997-v1' as const,sourceHeaderRate:v.r_frame_rate,targetRate:'30000/1001' as const,quality:'PTS-based sampling retains normal speed and audio; about half the temporal samples of 60p'}}:{}),version:'hlg1000-sdr203-bt2446a-v2a',input:{codec:'hevc',width:v.width,height:v.height,bitDepth:10,chroma:'420',transfer:'arib-std-b67',primaries:'bt2020',matrix:'bt2020nc',range:'tv'},fitWidth:dar>=16/9?1920:Math.max(2,Math.round(1080*dar/2)*2),fitHeight:dar>=16/9?Math.max(2,Math.round(1920/dar/2)*2):1080,referencePeakNits:1000,targetNits:203,dolbyVision:dv.length?'profile8-ccid4-base-layer-only':'absent',dynamicMetadataApplied:false};
+ return {...(sampleFromPts?{sampleFromPts:true as const}:{}),...(high?{temporalConversion:{policy:'hdr-high-pts-to-2997-v1' as const,sourceHeaderRate:v.r_frame_rate,targetRate:'30000/1001' as const,quality:'PTS-based sampling retains normal speed and audio; about half the temporal samples of 60p'}}:{}),version:'hlg1000-sdr203-bt2446a-v2a',input:{codec:'hevc',width:v.width,height:v.height,bitDepth:10,chroma:'420',transfer:'arib-std-b67',primaries:'bt2020',matrix:'bt2020nc',range:'tv'},fitWidth:dar>=16/9?1920:Math.max(2,Math.round(1080*dar/2)*2),fitHeight:dar>=16/9?Math.max(2,Math.round(1920/dar/2)*2):1080,referencePeakNits:1000,targetNits:203,dolbyVision:dv.length?'profile8-ccid4-base-layer-only':'absent',dynamicMetadataApplied:false};
 }
 /** HLG reference display 1000 nit -> linear BT.709 -> tone map -> dithered SDR. */
 export function hdrSpatialFilter(plan:HdrNormalizationPlan){

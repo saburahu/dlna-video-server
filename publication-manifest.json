@@ -105,6 +105,7 @@
     "packaging/release-notes/0.6.0-rc.4.md",
     "packaging/release-notes/0.6.0-rc.5.md",
     "packaging/release-notes/0.6.0-rc.6.md",
+    "packaging/release-notes/0.6.0-rc.7.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/runtime-files.mjs",
@@ -409,6 +410,7 @@
     "test/metadata-cache-replace.test.ts",
     "test/metadata-startup.test.ts",
     "test/mov-audio-selection.test.ts",
+    "test/mov-jit-normalization.test.ts",
     "test/mpeg-ts-trial.test.ts",
     "test/mpeg2-color-normalization.test.ts",
     "test/mpeg2-general-input.test.ts",
@@ -506,14 +508,15 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "1542516797f65f1d458f9b0a44aee77a259893cb3460834972c52eb81d407e64"
+      "sha256": "47f4d921a9140ff3b0ce164cf9bf685fd092ec20b4783db414ff3e518c2e1bb1"
     },
     "CHANGELOG.md": {
       "models": [
+        "ZP2",
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "9a4ad3ce0a8b93121fd66c0da9039ed47395c7d461c158e76f077705882cbbd5"
+      "sha256": "56f630d1cb1b77bfc222f8bbae4facca2d71ffb2202e6a0d6bdaa33003a93137"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [
@@ -528,6 +531,12 @@
         "DBR-T1010"
       ],
       "sha256": "f056a2a934d089858dd16e6f4d7f9bff1380510cbe20cbb8dbf9c619f8a69738"
+    },
+    "packaging/release-notes/0.6.0-rc.7.md": {
+      "models": [
+        "ZP2"
+      ],
+      "sha256": "836756b88ed05906bf0106b1b90a893f7cc5a13457b61d3087cb95150b3b889f"
     }
   }
 }

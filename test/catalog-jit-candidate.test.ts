@@ -34,6 +34,17 @@ test('new admission rejects absent audio, unsupported pixel depth and ambiguous 
  const ten=entry();ten.lightweightProbe.streams[0].pix_fmt='yuv420p10le';assert.equal(catalogJitCandidate(ten,p,cap),undefined);
  const multi=entry();multi.lightweightProbe.streams.push({...multi.lightweightProbe.streams[0]});assert.equal(catalogJitCandidate(multi,p,cap),undefined);
 });
+test('video-only MP4 uses the AVC executor only when the target allows absent audio',()=>{
+ const e=entry(),policy=structuredClone(p);
+ policy.policy.profiles[0].audio.value.allowAbsent=true;
+ e.lightweightProbe.format.format_name='mov,mp4';
+ e.lightweightProbe.streams.pop();
+ const plan=catalogJitCandidate(e,policy,cap)?.execution;
+ assert.equal(plan?.strategy,'video-transcode');
+ assert.ok(plan&&'videoOnly' in plan&&plan.videoOnly&&plan.audio===undefined);
+ e.lightweightProbe.format.format_name='matroska';
+ assert.equal(catalogJitCandidate(e,policy,cap),undefined);
+});
 test('cached metadata selects observed target through pure decision; cadence stays runtime-evaluated',()=>{
  const c=catalogJitCandidate(entry(),p,cap)!;assert.ok(c);assert.equal(c.execution.strategy,'full-transcode');assert.equal(c.execution.cadence,'runtime-evaluated');assert.equal(c.execution.sourceVideoCodec,'hevc');assert.equal(c.execution.transport.profileName,'AVC_TS_JP_AAC_T');assert.equal(c.duration,1800);
  const other=entry();other.filename='not-a-model-name.mp4';assert.deepEqual(catalogJitCandidate(other,p,cap),c);

@@ -41,7 +41,7 @@ export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPol
   const evidence=observations.find(o=>o.profileId===profile.id&&o.outcome==='success'&&o.framing===profile.transport.value.framing)?.evidence;
   const trial=matchingJitTrial(p.clientTrials,cap,profile);
   if(trial?.automaticEvidence&&['avi','asf','ogg'].includes(source.transport.container)&&!p.automaticClients?.legacyInputs)return;
-  if(trial?.automaticEvidence?.inputPolicy==='jit-legacy-inputs-v1'&&!wmaInputAllowed(source.audio?.codec??'',Number(audio?.sample_rate),audio?.channels,audio?.channel_layout,p.automaticClients?.wmaInputs,source.video.codec)&&!scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,probe)&&!automaticWmaProInput(probe,cap,p.targetProfile,p.automaticClients?.wmaInputs,p.wmaInputPermissions,entry.fingerprint,mpeg2Trial.wmaProInput).eligible)return;
+  if(trial?.automaticEvidence?.inputPolicy==='jit-legacy-inputs-v1'&&(source.audio||source.transport.container!=='mp4')&&!wmaInputAllowed(source.audio?.codec??'',Number(audio?.sample_rate),audio?.channels,audio?.channel_layout,p.automaticClients?.wmaInputs,source.video.codec)&&!scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,probe)&&!automaticWmaProInput(probe,cap,p.targetProfile,p.automaticClients?.wmaInputs,p.wmaInputPermissions,entry.fingerprint,mpeg2Trial.wmaProInput).eligible)return;
   if(source.transport.container==='mpegts'){
    if(!cameraTsInput(probe)||isMpeg2JitTarget(profile))return;
   }else if(trial&&!trial.containers.includes(source.transport.container))return;

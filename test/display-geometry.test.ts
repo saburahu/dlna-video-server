@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {displayGeometry} from '../src/display-geometry.js';import {parseMovDisplayHeader} from '../src/mov-display-header.js';import {inputFacts,movInputIssue,movGeometryPlan} from '../src/input-facts.js';import {jitArguments} from '../src/jit-stream.js';import {COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
+import {displayGeometry} from '../src/display-geometry.js';import {parseMovDisplayHeader} from '../src/mov-display-header.js';import {inputFacts,movInputIssue,movGeometryPlan} from '../src/input-facts.js';import {jitArguments} from '../src/jit-stream.js';import {avcHighRateCandidate,avcHighRateEligible,commonAvcCadence,COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
+import {classifyDisplayCadence} from '../src/display-cadence.js';
 const identity=[65536,0,0,0,65536,0,0,0,1073741824];
 function video(rotation=90){const matrices:Record<number,number[]>={0:identity,90:[0,65536,0,-65536,0,0,1080*65536,0,1073741824],270:[0,-65536,0,65536,0,0,0,1920*65536,1073741824],180:[-65536,0,0,0,-65536,0,1920*65536,1080*65536,1073741824]},m=matrices[rotation];return {index:0,codec_type:'video',codec_name:'h264',profile:'High',level:40,width:1920,height:1080,pix_fmt:'yuv420p',field_order:'progressive',sample_aspect_ratio:'1:1',display_aspect_ratio:'16:9',color_range:'tv',color_space:'bt709',color_primaries:'bt709',color_transfer:'bt709',r_frame_rate:'30/1',avg_frame_rate:'30/1',side_data_list:[{side_data_type:'Display Matrix',rotation:-rotation,displaymatrix:m.map((_,i)=>i%3===0?`${String(i/3).padStart(8,'0')}: ${m.slice(i,i+3).join(' ')}`:null).filter(Boolean).join('\n')}]};}
 test('observed orthogonal matrix yields correct display DAR and explicit one-time rotation',()=>{for(const angle of [0,90,180,270]){const v=video(angle),g=displayGeometry(v).plan!;assert(g);assert.equal(g.rotation,angle);assert.equal(g.displayDar,[90,270].includes(angle)?9/16:16/9);const args=jitArguments('fixture.mov',450,4,undefined,undefined,undefined,{geometry:g,aspectFit:[90,270].includes(angle),receiverCfr:COMMON_AVC_CFR});assert(args.indexOf('-noautorotate')<args.indexOf('-i'));assert.equal(args[args.indexOf('-display_rotation:v:0')+1],'0');const f=args[args.indexOf('-vf')+1];assert.equal(f.split('transpose=').length-1,[90,270].includes(angle)?1:0);if([90,270].includes(angle)){assert(f.includes('pad=1920:1080'));assert(f.includes('round(1080*dar/2)'));}assert.equal(args[args.indexOf('-metadata:s:v:0')+1],'rotate=0');}});
@@ -7,7 +8,7 @@ test('unknown, contradictory, reflected and perspective matrices never enable ro
 const box=(name:string,...buffers:Buffer[])=>{const body=Buffer.concat(buffers),h=Buffer.alloc(8);h.writeUInt32BE(body.length+8);h.write(name,4);return Buffer.concat([h,body]);};
 function moov(claps:Buffer[]=[]){const m=Buffer.alloc(100);identity.forEach((n,i)=>m.writeInt32BE(n,36+i*4));const tk=Buffer.alloc(84);tk.writeUInt32BE(1,12);const v=video(),matrix=[0,65536,0,-65536,0,0,1080*65536,0,1073741824];matrix.forEach((n,i)=>tk.writeInt32BE(n,40+i*4));tk.writeUInt32BE(1920*65536,76);tk.writeUInt32BE(1080*65536,80);const hd=Buffer.alloc(16);hd.write('vide',8);const sample=Buffer.alloc(78);sample.writeUInt16BE(1920,24);sample.writeUInt16BE(1080,26);const desc=Buffer.alloc(8);desc.writeUInt32BE(1,4);return box('moov',box('mvhd',m),box('trak',box('tkhd',tk),box('mdia',box('hdlr',hd),box('minf',box('stbl',box('stsd',desc,box('avc1',sample,...claps)))))));}
 test('bounded MOV header derives SAR from explicit track and sample dimensions without changing missing stream facts',()=>{const h=parseMovDisplayHeader(moov());assert.equal(h.issue,undefined);assert.deepEqual(h.sar,[1,1]);assert.equal(h.sarSource,'tkhd-and-sample-entry');const v:any={...video(),coded_width:1920,coded_height:1088};delete v.sample_aspect_ratio;delete v.display_aspect_ratio;const g=displayGeometry(v,h).plan!;assert.equal(g.displayDar,9/16);assert.equal(g.codedHeight,1088);assert.equal(g.imageHeight,1080);assert.equal(v.sample_aspect_ratio,undefined);assert(displayGeometry(v,{...h,width:1280}).issue);assert.equal(parseMovDisplayHeader(box('moov',moov().subarray(8),box('clip'))).issue,'movie-crop-unverified');const malformed=moov().subarray(0,-1);assert(parseMovDisplayHeader(malformed).issue);});
-test('MOV geometry permission stays independent of HDR, color, temporal and output safety',()=>{const p:any={format:{format_name:'mov,mp4'},streams:[video(),{index:1,codec_type:'audio',codec_name:'aac'}]};p.inputFacts=inputFacts(p);assert.equal(movInputIssue('clip.MOV',p),undefined);assert(movGeometryPlan('clip.MOV',p));for(const change of [(v:any)=>v.pix_fmt='yuv420p10le',(v:any)=>v.color_transfer='arib-std-b67',(v:any)=>v.color_primaries='unknown',(v:any)=>v.color_range='pc',(v:any)=>v.r_frame_rate='240/1',(v:any)=>v.avg_frame_rate='0/0',(v:any)=>v.field_order='tt']){const q=structuredClone(p);change(q.streams[0]);q.inputFacts=inputFacts(q);assert(movInputIssue('clip.MOV',q));}assert.equal(movGeometryPlan('unchanged.mp4',p),undefined);});
+test('MOV geometry permission stays independent of HDR, color, temporal and output safety',()=>{const p:any={format:{format_name:'mov,mp4'},streams:[video(),{index:1,codec_type:'audio',codec_name:'aac'}]};p.inputFacts=inputFacts(p);assert.equal(movInputIssue('clip.MOV',p),undefined);assert(movGeometryPlan('clip.MOV',p));for(const change of [(v:any)=>v.pix_fmt='yuv420p10le',(v:any)=>v.color_transfer='arib-std-b67',(v:any)=>v.color_primaries='unknown',(v:any)=>v.color_range='unknown',(v:any)=>v.r_frame_rate='240/1',(v:any)=>v.avg_frame_rate='0/0',(v:any)=>v.field_order='tt']){const q=structuredClone(p);change(q.streams[0]);q.inputFacts=inputFacts(q);assert(movInputIssue('clip.MOV',q));}assert.equal(movGeometryPlan('unchanged.mp4',p),undefined);});
 
 test('only an exact full-sample clean aperture is a verified no-op',()=>{
  const clap=(v:number[])=>{const b=Buffer.alloc(32);v.forEach((n,i)=>b.writeUInt32BE(n>>>0,i*4));return box('clap',b);},values=[1920,1,1080,1,0,1,0,1];
@@ -32,3 +33,29 @@ test('old MOV cache queues only missing display headers without invalidating sou
 
 
 test('only MOV alternate-audio caches missing track IDs are refreshed, retaining cadence and source keys',async t=>{const {promises:fs}=await import('node:fs'),path=await import('node:path'),os=await import('node:os'),{openMediaIndex}=await import('../src/media-catalog-index.js');const home=await fs.mkdtemp(path.join(os.tmpdir(),'mov-track-refresh-')),media=path.join(home,'media'),cache=path.join(home,'cache');await fs.mkdir(media);for(const n of ['missing.mov','ready.mov','single.mov','other.mp4'])await fs.writeFile(path.join(media,n),'synthetic');const db=await openMediaIndex(cache);t.after(async()=>{db.close();await fs.rm(home,{recursive:true,force:true});});await db.scan([media],cache);const rows=[];for(const n of ['missing.mov','ready.mov','single.mov','other.mp4']){const row=db.find(path.join(media,n))!,streams:any[]=[{codec_type:'video',color_transfer:'arib-std-b67'},...Array.from({length:n==='single.mov'?1:2},(_,i)=>({codec_type:'audio',...(n==='ready.mov'?{id:'0x'+(i+2)}:{})}))],p={streams,movDisplayHeader:{version:1,audioFacts:{version:1,tracks:[]}},displayCadence:{version:1,cadence:'low',frames:42,spanSeconds:1.36}};db.setMetadata(row.objectId,row,p,1.4);rows.push(db.find(row.path)!);}db.queueMovDisplayHeaders();for(const row of rows){const now=db.get(row.objectId)!;assert.equal(now.probeStatus,row.filename==='missing.mov'?'pending':'ready');assert.equal(now.analysisKey,row.analysisKey);assert.deepEqual((now.metadata as any).displayCadence,(row.metadata as any).displayCadence);}const row=db.find(path.join(media,'missing.mov'))!,p:any=row.metadata;p.streams.filter((s:any)=>s.codec_type==='audio').forEach((s:any,i:number)=>s.id='0x'+(i+2));db.setMetadata(row.objectId,row,p,1.4);db.queueMovDisplayHeaders();assert.equal(db.probeQueue(),0);});
+
+test('verified MOV rotations use common 60p input evidence and respect the established grid',()=>{
+ const cadence=classifyDisplayCadence(Array.from({length:96},(_,i)=>({pts:i/60,progressive:true})));
+ for(const [codec,rate] of [['h264','60000/1001'],['hevc','60/1']]){
+  const v:any={...video(),codec_name:codec,r_frame_rate:rate,avg_frame_rate:rate};
+  if(codec==='hevc')delete v.field_order;
+  const p:any={format:{format_name:'mov,mp4'},movDisplayHeader:parseMovDisplayHeader(moov()),
+   inputPictureStructure:'frame-sequence',streams:[v,{index:1,codec_type:'audio',codec_name:'aac'}]};
+  p.inputFacts=inputFacts(p);
+  assert(avcHighRateCandidate(p));
+  assert.equal(movInputIssue('clip.mov',p),undefined);
+  assert.equal(avcHighRateEligible(p),false);
+  assert.equal(commonAvcCadence(p,true,false),undefined);
+  p.displayCadence=cadence;
+  assert(avcHighRateEligible(p));
+  assert.equal(commonAvcCadence(p,true,false),COMMON_AVC_CFR);
+  assert.equal(commonAvcCadence(p,true,true),COMMON_AVC_CFR);
+  assert.equal(commonAvcCadence(p,false,true),undefined);
+  const noHeader={...p,movDisplayHeader:undefined};
+  assert.equal(avcHighRateCandidate(noHeader),false);
+  assert.equal(movInputIssue('clip.mov',noHeader),'mov-oriented-temporal-rate-unverified');
+  p.displayCadence={...cadence,failure:'timeout'};
+  assert.equal(avcHighRateEligible(p),false);
+  assert.equal(commonAvcCadence(p,true,true),undefined);
+ }
+});

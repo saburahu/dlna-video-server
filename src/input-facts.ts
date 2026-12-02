@@ -1,6 +1,8 @@
 import {movAudioSelection} from './mov-audio-selection.js';
 import {hdrNormalizationPlan,type HdrNormalizationPlan} from './hdr-normalization.js';
 import {displayGeometry} from './display-geometry.js';
+import {headerFrameRate} from './display-cadence.js';
+import {avcHighRateCandidate} from './compatible-container-cfr.js';
 /** Observed header facts, never a playback/receiver certificate. Additive cache v1. */
 export const INPUT_FACTS_VERSION=1;
 const present=(s:any,keys:string[])=>Object.fromEntries(keys.filter(k=>s?.[k]!==undefined).map(k=>[k,s[k]]));
@@ -29,21 +31,23 @@ export function movInputIssue(filename:string,probe:any,hdr?:HdrNormalizationPla
  const f=probe?.inputFacts;if(f?.version!==INPUT_FACTS_VERSION)return 'mov-input-facts-required';
  if(hdr&&JSON.stringify(hdr)!==JSON.stringify(hdrNormalizationPlan(probe)))return 'mov-hdr-plan-mismatch';
  const geometry=displayGeometry(probe.streams?.find((s:any)=>s.codec_type==='video'),probe.movDisplayHeader);
- const pending=f.normalizationRequired?.filter((s:string)=>!(hdr&&['bit-depth','hdr-color'].includes(s))&&(s!=='orientation'||!geometry.plan));
+ const video=probe.streams?.find((s:any)=>s.codec_type==='video');
+ const rangeOnlySdr=!hdr&&video?.color_range==='pc'&&/^yuvj?420p$/.test(video.pix_fmt??'');
+ const pending=f.normalizationRequired?.filter((s:string)=>!(hdr&&['bit-depth','hdr-color'].includes(s))&&(s!=='orientation'||!geometry.plan)&&(s!=='range'||!rangeOnlySdr));
  if(pending?.length)return 'mov-normalization-unverified:'+pending.join(',');
  if(geometry.issue)return 'mov-display-geometry-unverified:'+geometry.issue;
- const v=f.streams.filter((s:any)=>s.role==='video-candidate'),a=f.streams.filter((s:any)=>s.role==='audio-candidate');
- if(v.length!==1||!a.length)return 'mov-primary-stream-layout-unverified';
+ const v=f.streams.filter((s:any)=>s.role==='video-candidate');
+ if(v.length!==1)return 'mov-primary-stream-layout-unverified';
  if(v[0].bitDepth!==(hdr?10:8)||v[0].chroma!=='420')return 'mov-pixel-format-unverified';
  if(geometry.plan){
   if(!['h264','hevc'].includes(v[0].codec_name)||!(v[0].field_order==='progressive'||v[0].codec_name==='hevc'&&!v[0].field_order&&probe.inputPictureStructure==='frame-sequence'))return 'mov-oriented-decoder-scan-unverified';
-  if(!hdr&&(v[0].color_range!=='tv'||v[0].color_space!=='bt709'||v[0].color_primaries!=='bt709'||v[0].color_transfer!=='bt709'))return 'mov-oriented-sdr-color-unverified';
-  const rate=(s:unknown)=>{const m=/^(\d+)\/(\d+)$/.exec(String(s));return m&&Number(m[1])>0&&Number(m[2])>0?Number(m[1])/Number(m[2]):undefined;};
-  const nominal=rate(v[0].r_frame_rate),average=rate(v[0].avg_frame_rate);if(!nominal||!average||!hdr?.temporalConversion&&(nominal>30.001||average>31))return 'mov-oriented-temporal-rate-unverified';
+  if(!hdr&&(!rangeOnlySdr&&v[0].color_range!=='tv'||[v[0].color_space,v[0].color_primaries,v[0].color_transfer].some(value=>value!=='bt709'&&!(rangeOnlySdr&&value===undefined))))return 'mov-oriented-sdr-color-unverified';
+  const nominal=headerFrameRate(v[0].r_frame_rate),average=headerFrameRate(v[0].avg_frame_rate);
+  if(!nominal||!average||!hdr&&(nominal>30.001||average>31)&&!avcHighRateCandidate(probe)&&probe.movDisplayHeader?.version!==1)return 'mov-oriented-temporal-rate-unverified';
  }
  if(v[0].side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix'&&d.rotation===undefined))return 'mov-display-matrix-unverified';
  if([v[0].color_space,v[0].color_primaries,v[0].color_transfer].includes('smpte240m'))return 'mov-sdr-color-normalization-unverified';
- if(!hdr&&!['bt709','smpte170m','bt470bg','smpte240m','iec61966-2-4'].includes(v[0].color_transfer))return 'mov-color-transfer-unverified';
+ if(!hdr&&!(rangeOnlySdr&&v[0].color_transfer===undefined)&&!['bt709','smpte170m','bt470bg','smpte240m','iec61966-2-4'].includes(v[0].color_transfer))return 'mov-color-transfer-unverified';
 }
 /** Same plan at admission and runtime; missing/unsafe MOV facts cannot enable geometry filters. */
 export function movGeometryPlan(filename:string,probe:any,hdr?:HdrNormalizationPlan){

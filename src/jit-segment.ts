@@ -3,7 +3,7 @@ import type {JitStats} from './jit-stream.js';
 import {ENCODE_RECIPE} from './prepare-executor.js';
 /** Called only after clean encoder exit and complete packet parsing. AAC
  * coverage rejects a shortened stream; no samples or pictures are invented. */
-export function validateJitSegmentEnd(stats:JitStats,start:number,end:number,sourceAudioEnd?:number,shift=ENCODE_RECIPE.commonShiftTicks,sourceAudioStart=0){
+export function validateJitSegmentEnd(stats:JitStats,start:number,end:number,sourceAudioEnd?:number,shift=ENCODE_RECIPE.commonShiftTicks,sourceAudioStart=0,videoOnly=false){
  assert.ok(Number.isFinite(start)&&Number.isFinite(end)&&end>start);
  assert.ok(stats.videoPictures>0&&stats.pcrIntervals>0,'Finite segment needs video and PCR');
  const firstVideo=(stats.firstVideoPts!-shift)/90000,lastVideo=(stats.lastVideoPts!-shift)/90000;
@@ -11,6 +11,12 @@ export function validateJitSegmentEnd(stats:JitStats,start:number,end:number,sou
  // This gate never changes the timeline or permits an unbounded shortfall.
  const tolerance=3*1920/90000;
  assert.ok(firstVideo>=start-.003&&firstVideo<end&&lastVideo<end+.003,'Video outside requested segment');
+ if(videoOnly){
+  assert.equal(stats.audioFrames,0,'Unexpected audio in video-only segment');
+  const videoTolerance=2*1001/30000;
+  assert.ok(end-lastVideo<=videoTolerance,'Video does not cover requested segment endpoint');
+  return {firstVideo,lastVideo,end,endpointToleranceSeconds:videoTolerance,audioCoverage:'source-has-no-audio' as const};
+ }
  // A requested tail can lie entirely after a shorter source audio track.
  // Require explicit finite source endpoint evidence; unknown or overlapping
  // audio coverage still requires actual samples. Never synthesize silence.

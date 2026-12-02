@@ -61,6 +61,10 @@ export async function seekCheckpoints(source:string,minimumTicks:number,policyFi
  if((result.scannedThrough??result.duration)<Math.min(result.duration,throughSeconds??result.duration))return seekCheckpoints(source,minimumTicks,policyFingerprint,directory,analysisDirectory,experimentalClock,signal,throughSeconds);
  return result;
 }
+export function jitPresentationStart(seek:JitSeekPlan|undefined,videoOnly:boolean){
+ if(!seek)return 0;
+ return (videoOnly?seek.firstVideoTicks:Math.min(seek.firstVideoTicks,seek.audioTrimTicks-1920))/90000;
+}
 export interface JitSeekPlan {requested:number;anchor:SeekCheckpoint;firstVideoTicks:number;audioTrimTicks:number;minimumTicks:number;policyFingerprint:string;preRollSeconds:number;indexFallback?:string;decodeFromStart?:boolean}
 /** An AVI demuxer index seek, even -ss 0, is not equivalent to opening the file.
  * Retain original decoded timestamps when replaying an origin-based timeline. */

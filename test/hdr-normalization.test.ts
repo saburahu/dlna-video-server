@@ -42,3 +42,42 @@ test('HLG grayscale has independently computed luminance, monotone SDR highlight
  const inverse=(e:number)=>{const a=.17883277,b=1-4*a,c=.5-a*Math.log(4*a);return e<=.5?e*e/3:(Math.exp((e-c)/a)+b)/12;};
  for(let i=0;i<patches.length;i++){const[y,u,v]=patches[i],l=(y-64)/876,cb=(u-512)/896,cr=(v-512)/896,r=inverse(l+1.4746*cr),b=inverse(l+1.8814*cb),g=inverse(l-.1645531268*cb-.5713531268*cr),gain=10*Math.pow(.2627*r+.6780*g+.0593*b,.2),expected=[(-.124550*r+1.132900*g-.008349*b)*gain,(-.018151*r-.100579*g+1.118730*b)*gain,(1.660491*r-.587641*g-.072850*b)*gain];for(let plane=0;plane<3;plane++)assert(Math.abs(rgb.readFloatLE(i*3072+plane*1024)-expected[plane])<.005,'independent gamut/HLG colour patch');}
 });
+test('verified MOV HLG can use mixed progressive PTS and exact AAC-LC config evidence',()=>{
+ const p=fixture(),v=p.streams[0],a=p.streams[1];
+ p.movDisplayHeader={version:1,width:v.width,height:v.height,matrix:[65536,0,0,0,65536,0,0,0,1073741824]};
+ Object.assign(v,{r_frame_rate:'60/1',avg_frame_rate:'42/1'});
+ delete a.profile;
+ assert.equal(hdrNormalizationPlan(p),undefined);
+ a.aacLcConfig=true;
+ assert.equal(hdrNormalizationPlan(p)?.sampleFromPts,true);
+ assert.equal(hdrNormalizationPlan(p)?.temporalConversion,undefined);
+ a.profile='HE-AAC';
+ assert.equal(hdrNormalizationPlan(p),undefined);
+ delete a.profile;
+ p.movDisplayHeader.issue='clean-aperture-unverified';
+ assert.equal(hdrNormalizationPlan(p),undefined);
+});
+test('catalog refreshes old HLG MOV with missing AAC config once and retains cadence and identity',async t=>{
+ const {openMediaIndex}=await import('../src/media-catalog-index.js');
+ const {compactCatalogProbe}=await import('../src/catalog-background.js');
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'mov-aac-config-')),media=path.join(root,'media'),cache=path.join(root,'cache');
+ await fs.mkdir(media);
+ const file=path.join(media,'capture.mov');await fs.writeFile(file,'header fixture');
+ const db=await openMediaIndex(cache);
+ t.after(async()=>{db.close();await fs.rm(root,{recursive:true,force:true});});
+ await db.scan([media],cache);
+ const row=db.find(file)!,p=fixture();
+ p.movDisplayHeader={version:1};
+ p.displayCadence={version:1,cadence:'low',frames:96,spanSeconds:3.2};
+ delete p.streams[1].profile;
+ db.setMetadata(row.objectId,row,compactCatalogProbe(p),10);
+ db.queueMovDisplayHeaders();
+ assert.equal(db.get(row.objectId)?.probeStatus,'pending');
+ const queued=db.get(row.objectId)!;
+ assert.equal(queued.analysisKey,row.analysisKey);
+ assert.deepEqual((queued.metadata as any).displayCadence,p.displayCadence);
+ p.streams[1].aacLcConfig=false;
+ db.setMetadata(row.objectId,row,compactCatalogProbe(p),10);
+ db.queueMovDisplayHeaders();
+ assert.equal(db.get(row.objectId)?.probeStatus,'ready');
+});
