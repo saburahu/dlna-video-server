@@ -57,6 +57,7 @@
     "docs/PUBLICATION_CHECKLIST.md",
     "docs/RECEIVER-COMPATIBILITY.md",
     "docs/RELEASE-CANDIDATES.md",
+    "docs/RELEASE-VERIFICATION-ja.md",
     "docs/RELEASE-v0.3.0.md",
     "docs/SCOPED-INPUT.md",
     "docs/SECURITY.md",
@@ -107,6 +108,7 @@
     "packaging/release-notes/0.6.0-rc.6.md",
     "packaging/release-notes/0.6.0-rc.7.md",
     "packaging/release-notes/0.6.0-rc.8.md",
+    "packaging/release-notes/0.6.0.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/runtime-files.mjs",
@@ -514,7 +516,7 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "e8a7909a3cdbce57d2d7a28505c98e5e15d17c0c09ce53910d654d48702f7e01"
+      "sha256": "0241133f323cd4f116ef20943a1a457b2e29eddd91dadbf423b5640e93624360"
     },
     "CHANGELOG.md": {
       "models": [
@@ -522,7 +524,7 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "4e274361f53c90bca324a524ce1ce15e41086720fb3f4ddffdb3275b37d6d3b5"
+      "sha256": "0e032d4e7b8f6c286367f8cad5e288e0d4f87d8d8f9a6afbdb06760c8950167a"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [
@@ -549,6 +551,12 @@
         "ZP2"
       ],
       "sha256": "e40e1788aa1f548f53a64deffdbed38a79d4feb6546269fad925c77e3f000407"
+    },
+    "packaging/release-notes/0.6.0.md": {
+      "models": [
+        "ZP2"
+      ],
+      "sha256": "d78bfbc0109af30e1f89a08d269251b1a9eda28f4f6fdb66e14d6442af44ce08"
     }
   }
 }

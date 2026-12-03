@@ -1,8 +1,8 @@
 HDR runtime: Private bundles one FFmpeg 8.1.2 full; Public selects one external full build. No separate 7.1.1 colour path is needed. See packaging/HDR-INSTALL.md.
 
-> Development candidate: **v0.6.0-rc.8**. Published v0.5.0 remains unchanged. See [HDR installation](packaging/HDR-INSTALL.md) for the unified FFmpeg runtime and GPU requirements.
+> **v0.6.0** — [HDR installation](packaging/HDR-INSTALL.md)
 
-v0.5.0の正式版です。[59.94p自動選択・更新方法・既知の制限](packaging/release-notes/0.5.0.md)。
+v0.6.0の正式版です。[変更内容と既知の制限](packaging/release-notes/0.6.0.md)。
 
 v0.4.4：放送メタデータと番組時間軸によるシーンジャンプを統合。X9900R／DBR-T1010の確認範囲・境界制限は[リリースノート](packaging/release-notes/0.4.4.md)を参照。
 
@@ -12,7 +12,7 @@ v0.4.4：放送メタデータと番組時間軸によるシーンジャンプ�
 
 [Private／Public共通 v0.4.4の変更・確認範囲・既知制限](packaging/release-notes/0.4.4.md)。
 
-**v0.5.0**。限定2音声の条件は[複数音声](docs/MULTI-AUDIO.md)、未解決の音声終端・REGZAレコーダーの復帰不能事象は[既知の問題](docs/KNOWN-ISSUES.md)を確認してください。
+**v0.6.0**。限定2音声の条件は[複数音声](docs/MULTI-AUDIO.md)、未解決の音声終端・REGZAレコーダーの復帰不能事象は[既知の問題](docs/KNOWN-ISSUES.md)を確認してください。
 
 Windows PC上の録画・動画を家庭内LANへ配信する、**REGZAテレビ・レコーダー向けの互換性を重視したDLNAサーバー**です。VLC向けにはDirect Playも提供します。本ソフトウェアは独立したオープンソースプロジェクトであり、REGZAのメーカーによる公式製品・公式ソフトウェアではありません。**サーバー自体に録画・チューナー制御機能はありません。** 適法に利用できる平文メディアを扱い、DRM・DTCP-IP・放送の暗号化を解除する機能は提供しません。
 
@@ -72,10 +72,6 @@ TVから見えない場合はDiagnose.cmdを実行してください。Windows�
 
 互換性プロファイルと入力の技術条件から通常CFRを自動選択します。VFR系受信機の既存処理は維持します。
 [対応条件・安全監査・検証範囲](REGZA_CONTAINER_CFR.md)を確認してください。診断A/B機能は通常版に含めません。
-
-## v0.6.0-rc.8 配布候補
-
-共通AVC JITの入力対応を広げ、音声PTSの小さな空き・重複を正規化します。確認範囲と制限は [rc.8リリースノート](packaging/release-notes/0.6.0-rc.8.md) に記載しています。
 
 ## v0.6.0-rc.7 配布候補
 
