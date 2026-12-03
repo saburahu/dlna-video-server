@@ -25,6 +25,29 @@ export function seekPacketPicture(f:Readonly<Record<string,string|undefined>>,sc
 export class PacketTimelineError extends Error {}
 export function packetPictures(source:string,interval?:string,signal?:AbortSignal){return sourcePictures(source,interval,false,signal);}
 export function decodedPictures(source:string,interval?:string,signal?:AbortSignal){return sourcePictures(source,interval,true,signal);}
+
+export function usesBoundedAudioGridSeek(probe:any,fixedGrid:boolean){
+ return fixedGrid&&probe.streams?.some((s:any)=>s.codec_type==='audio'&&s.audioGapPadding===true)&&
+  String(probe.format?.format_name).split(',').includes('mp4')&&Number(probe.format?.start_time)===0;
+}
+
+/** Fixed-grid plans can use a local decoded random-access window. No prior
+ * picture is used to seed a greedy VFR selector on this path. */
+export async function boundedGridSeek(source:string,requested:number,duration:number,minimumTicks:number,signal:AbortSignal){
+ const start=Math.max(0,requested-2),end=Math.min(duration,requested+2);
+ const target=Math.ceil(requested*90000);
+ let anchor:PictureRecord|undefined,last:PictureRecord|undefined;
+ for await(const picture of decodedPictures(source,`${start}%${end}`,signal)){
+  last=picture;
+  if(picture.key&&picture.pts<=target)anchor=picture;
+  if(picture.pts>=target&&anchor){
+   return {requested,anchor:{pts:anchor.pts,index:anchor.index},firstVideoTicks:picture.pts,
+    audioTrimTicks:Math.ceil(target/1920)*1920,minimumTicks,policyFingerprint:'bounded-display-grid-v1',
+    preRollSeconds:(picture.pts-anchor.pts)/90000} satisfies JitSeekPlan;
+  }
+ }
+ throw new JitSeekUnavailableError(requested,last);
+}
 async function* sourcePictures(source:string,interval:string|undefined,decoded:boolean,signal?:AbortSignal){
  signal?.throwIfAborted();
  const probe=JSON.parse((await execute(ffprobe(),['-v','error','-select_streams','v:0','-show_streams','-of','json',source],{windowsHide:true,timeout:30000,maxBuffer:1048576,signal})).stdout);

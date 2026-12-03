@@ -1,3 +1,4 @@
+import {avcSdrPixelConversion,ordinarySdr} from './jit-input-video.js';
 import {movAudioSelection} from './mov-audio-selection.js';
 import {hdrNormalizationPlan,type HdrNormalizationPlan} from './hdr-normalization.js';
 import {displayGeometry} from './display-geometry.js';
@@ -32,13 +33,14 @@ export function movInputIssue(filename:string,probe:any,hdr?:HdrNormalizationPla
  if(hdr&&JSON.stringify(hdr)!==JSON.stringify(hdrNormalizationPlan(probe)))return 'mov-hdr-plan-mismatch';
  const geometry=displayGeometry(probe.streams?.find((s:any)=>s.codec_type==='video'),probe.movDisplayHeader);
  const video=probe.streams?.find((s:any)=>s.codec_type==='video');
+ const pixelConversion=!hdr&&avcSdrPixelConversion(video);
  const rangeOnlySdr=!hdr&&video?.color_range==='pc'&&/^yuvj?420p$/.test(video.pix_fmt??'');
- const pending=f.normalizationRequired?.filter((s:string)=>!(hdr&&['bit-depth','hdr-color'].includes(s))&&(s!=='orientation'||!geometry.plan)&&(s!=='range'||!rangeOnlySdr));
+ const pending=f.normalizationRequired?.filter((s:string)=>!(hdr&&['bit-depth','hdr-color'].includes(s))&&!(pixelConversion&&['bit-depth','chroma','range'].includes(s))&&(s!=='orientation'||!geometry.plan)&&(s!=='range'||!rangeOnlySdr));
  if(pending?.length)return 'mov-normalization-unverified:'+pending.join(',');
  if(geometry.issue)return 'mov-display-geometry-unverified:'+geometry.issue;
  const v=f.streams.filter((s:any)=>s.role==='video-candidate');
  if(v.length!==1)return 'mov-primary-stream-layout-unverified';
- if(v[0].bitDepth!==(hdr?10:8)||v[0].chroma!=='420')return 'mov-pixel-format-unverified';
+ if(!pixelConversion&&(v[0].bitDepth!==(hdr?10:8)||v[0].chroma!=='420'))return 'mov-pixel-format-unverified';
  if(geometry.plan){
   if(!['h264','hevc'].includes(v[0].codec_name)||!(v[0].field_order==='progressive'||v[0].codec_name==='hevc'&&!v[0].field_order&&probe.inputPictureStructure==='frame-sequence'))return 'mov-oriented-decoder-scan-unverified';
   if(!hdr&&(!rangeOnlySdr&&v[0].color_range!=='tv'||[v[0].color_space,v[0].color_primaries,v[0].color_transfer].some(value=>value!=='bt709'&&!(rangeOnlySdr&&value===undefined))))return 'mov-oriented-sdr-color-unverified';
@@ -47,7 +49,7 @@ export function movInputIssue(filename:string,probe:any,hdr?:HdrNormalizationPla
  }
  if(v[0].side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix'&&d.rotation===undefined))return 'mov-display-matrix-unverified';
  if([v[0].color_space,v[0].color_primaries,v[0].color_transfer].includes('smpte240m'))return 'mov-sdr-color-normalization-unverified';
- if(!hdr&&!(rangeOnlySdr&&v[0].color_transfer===undefined)&&!['bt709','smpte170m','bt470bg','smpte240m','iec61966-2-4'].includes(v[0].color_transfer))return 'mov-color-transfer-unverified';
+ if(!hdr&&!ordinarySdr(v[0]))return 'mov-color-transfer-unverified';
 }
 /** Same plan at admission and runtime; missing/unsafe MOV facts cannot enable geometry filters. */
 export function movGeometryPlan(filename:string,probe:any,hdr?:HdrNormalizationPlan){

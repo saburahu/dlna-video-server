@@ -106,6 +106,7 @@
     "packaging/release-notes/0.6.0-rc.5.md",
     "packaging/release-notes/0.6.0-rc.6.md",
     "packaging/release-notes/0.6.0-rc.7.md",
+    "packaging/release-notes/0.6.0-rc.8.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/runtime-files.mjs",
@@ -206,6 +207,7 @@
     "src/jit-execution-plan.ts",
     "src/jit-failures.ts",
     "src/jit-head-preparation.ts",
+    "src/jit-input-video.ts",
     "src/jit-picture-validation.ts",
     "src/jit-request-queue.ts",
     "src/jit-seek.ts",
@@ -307,6 +309,7 @@
     "test/audio-copy-http.test.ts",
     "test/audio-copy-plan.test.ts",
     "test/audio-endpoint-evidence.test.ts",
+    "test/audio-gap-clock.test.ts",
     "test/automatic-jit-client.test.ts",
     "test/automatic-recording-inventory.test.ts",
     "test/automatic-wmapro-input.test.ts",
@@ -393,6 +396,7 @@
     "test/jit-dual-audio.test.ts",
     "test/jit-failures.test.ts",
     "test/jit-family-trial.test.ts",
+    "test/jit-input-video.test.ts",
     "test/jit-picture-validation.test.ts",
     "test/jit-production-clock-boundary.test.ts",
     "test/jit-request-queue.test.ts",
@@ -494,6 +498,8 @@
     "tools/audit-public.mjs",
     "tools/benchmark-startup.mjs",
     "tools/install-push-guard.mjs",
+    "tools/library-admission-audit.mts",
+    "tools/library-http-audit.mjs",
     "tools/startup-observer.mjs",
     "tools/verify-dual-audio.mjs",
     "tools/verify-jit-output.mjs",
@@ -508,7 +514,7 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "47f4d921a9140ff3b0ce164cf9bf685fd092ec20b4783db414ff3e518c2e1bb1"
+      "sha256": "e8a7909a3cdbce57d2d7a28505c98e5e15d17c0c09ce53910d654d48702f7e01"
     },
     "CHANGELOG.md": {
       "models": [
@@ -516,7 +522,7 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "56f630d1cb1b77bfc222f8bbae4facca2d71ffb2202e6a0d6bdaa33003a93137"
+      "sha256": "4e274361f53c90bca324a524ce1ce15e41086720fb3f4ddffdb3275b37d6d3b5"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [
@@ -537,6 +543,12 @@
         "ZP2"
       ],
       "sha256": "836756b88ed05906bf0106b1b90a893f7cc5a13457b61d3087cb95150b3b889f"
+    },
+    "packaging/release-notes/0.6.0-rc.8.md": {
+      "models": [
+        "ZP2"
+      ],
+      "sha256": "e40e1788aa1f548f53a64deffdbed38a79d4feb6546269fad925c77e3f000407"
     }
   }
 }

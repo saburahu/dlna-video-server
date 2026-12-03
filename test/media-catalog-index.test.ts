@@ -73,3 +73,29 @@ test('quantization audit distinguishes genuine short intervals and 33ms candidat
  assert.equal(r.quantized33msCount,2);assert.equal(r.shortIntervalCount,2);assert.equal(r.quantized33msDeficitTicks,19);
  assert.equal(r.dropped,3);assert.equal(r.droppedByImmediateSourceInterval.quantized33ms,2);
 });
+
+test('AVC input refresh reuses existing IDs and retries only affected cache rows',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'avc-input-refresh-'));
+ const media=path.join(root,'media'), cache=path.join(root,'cache');
+ await fs.mkdir(media);
+ const db=await openMediaIndex(cache);
+ t.after(async()=>{db.close();await fs.rm(root,{recursive:true,force:true});});
+ const names=['legacy.mov','ordinary.mp4','timeout.mp4','broken.mkv'];
+ await Promise.all(names.map(name=>fs.writeFile(path.join(media,name),'fixture')));
+ await db.scan([media],cache);
+ const [legacy,ordinary,timeout,broken]=names.map(name=>db.find(path.join(media,name))!);
+ const put=(row:typeof legacy,codec_name:string)=>db.setMetadata(row.objectId,{path:row.path,size:row.size,mtimeMs:row.mtimeMs},{format:{duration:12},streams:[{codec_type:'audio',codec_name}],executionDecoders:['aac']},12);
+ assert.equal(put(legacy,'adpcm_ima_wav'),true);
+ assert.equal(put(ordinary,'aac'),true);
+ db.probeFailed(timeout,'AbortError: The operation was aborted');
+ db.probeFailed(broken,'EBML header parsing failed');
+ db.queueAvcInputRefresh();
+ assert.equal(db.get(legacy.objectId)?.probeStatus,'pending');
+ assert.equal(db.get(legacy.objectId)?.durationSeconds,12);
+ assert.equal(db.get(ordinary.objectId)?.probeStatus,'ready');
+ assert.equal(db.get(timeout.objectId)?.probeStatus,'pending');
+ assert.equal(db.get(broken.objectId)?.probeStatus,'failed');
+ db.probeFailed(timeout,'AbortError: The operation was aborted');
+ db.queueAvcInputRefresh();
+ assert.equal(db.get(timeout.objectId)?.probeStatus,'failed');
+});

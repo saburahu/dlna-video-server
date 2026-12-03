@@ -36,7 +36,7 @@ export function hdrNormalizationPlan(probe:any):HdrNormalizationPlan|undefined {
  const sampleFromPts=!high&&!low&&probe.movDisplayHeader?.version===1&&nominal>0&&average>0;
  if(!high&&!low&&!sampleFromPts)return;
  // Unknown spatial/alternative audio tracks are retained as facts but not silently discarded.
- if(audio.length!==1||audio[0].codec_name!=='aac'||!(audio[0].profile==='LC'||(!audio[0].profile&&audio[0].aacLcConfig===true))||audio[0].channels!==2||audio[0].channel_layout!=='stereo'||![44100,48000].includes(Number(audio[0].sample_rate)))return;
+ if(audio.length!==1||audio[0].aacLcClockIssue||audio[0].codec_name!=='aac'||!(audio[0].profile==='LC'||(!audio[0].profile&&audio[0].aacLcConfig===true))||audio[0].channels!==2||audio[0].channel_layout!=='stereo'||![44100,48000].includes(Number(audio[0].sample_rate)))return;
  const dv=(v.side_data_list??[]).filter((s:any)=>/dovi/i.test(s.side_data_type??''));
  if(dv.length>1||dv.length&&!(dv[0].side_data_type==='DOVI configuration record'&&dv[0].dv_profile===8&&dv[0].dv_bl_signal_compatibility_id===4&&dv[0].bl_present_flag===1&&dv[0].el_present_flag===0&&dv[0].rpu_present_flag===1))return;
  const geometry=displayGeometry(v,probe.movDisplayHeader);if(geometry.issue||probe.movDisplayHeader?.issue)return;

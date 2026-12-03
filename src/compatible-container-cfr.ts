@@ -1,3 +1,4 @@
+import {avcSdrPixelConversion} from './jit-input-video.js';
 import {hdrNormalizationPlan,hdrObservedHighCfr} from './hdr-normalization.js';
 import {headerFrameRate,observedAvcSampling,observedProgressive60Cadence,resolvedDisplayCadence,singleVideo} from './display-cadence.js';
 import {cameraTsInput} from './camera-ts-input.js';
@@ -29,7 +30,7 @@ export const COMMON_AVC_CFR='common-avc-30000-1001-grid-v2' as const;
 /** Select a fixed AVC grid from the source-versioned catalog snapshot. */
 export function commonAvcCadence(probe:any,avc:boolean,allowHigh=false):typeof COMMON_AVC_CFR|undefined {
  return avc&&(resolvedDisplayCadence(probe)==='low'||hdrObservedHighCfr(probe)||cameraTsInput(probe)||
-  (verifiedOrientedMov(probe)||hdrNormalizationPlan(probe)?.sampleFromPts||(probe?.displayCadence?.timing==='short'&&singleVideo(probe)?.color_range==='pc'&&probe?.streams?.every((s:any)=>s.codec_type!=='audio')===true))&&observedAvcSampling(probe?.displayCadence)||
+  (verifiedOrientedMov(probe)||hdrNormalizationPlan(probe)||(probe?.displayCadence?.timing==='short'&&singleVideo(probe)?.color_range==='pc'&&probe?.streams?.every((s:any)=>s.codec_type!=='audio')===true))&&observedAvcSampling(probe?.displayCadence)||
   (allowHigh||verifiedOrientedMov(probe))&&avcHighRateEligible(probe))?COMMON_AVC_CFR:undefined;
 }
 
@@ -46,10 +47,10 @@ export function avcHighRateCandidate(probe:any):boolean {
  if(hdrNormalizationPlan(probe)?.temporalConversion)return true;
  const video=singleVideo(probe),rate=headerFrameRate(video?.r_frame_rate),average=headerFrameRate(video?.avg_frame_rate);
  const oriented=verifiedOrientedMov(probe,video);
- const progressive=video?.field_order==='progressive'||oriented&&video?.codec_name==='hevc'&&!video.field_order&&probe.inputPictureStructure==='frame-sequence';
+ const progressive=video?.field_order==='progressive'||(oriented||avcSdrPixelConversion(video))&&video?.codec_name==='hevc'&&!video.field_order&&probe.inputPictureStructure==='frame-sequence';
  return !!video && rate!==undefined && average!==undefined && average>=55 &&
   (rate===60000/1001||rate===60 ? average<=61 : oriented&&rate>60&&average>61) &&
-  ['h264','hevc'].includes(video.codec_name)&&progressive&&video.pix_fmt==='yuv420p' &&
+  ['h264','hevc'].includes(video.codec_name)&&progressive&&(video.pix_fmt==='yuv420p'||avcSdrPixelConversion(video)) &&
   video.color_range==='tv'&&[video.color_space,video.color_primaries,video.color_transfer].every(value=>value==='bt709') &&
   (oriented||!video.tags?.rotate&&!video.side_data_list?.some((item:any)=>/display matrix/i.test(item.side_data_type??''))) &&
   !video.side_data_list?.some((item:any)=>/dovi|mastering display|content light/i.test(item.side_data_type??'')) &&

@@ -17,7 +17,7 @@ export interface AutomaticCatalogPolicy {enabled:boolean;scanIntervalMs?:number;
 export const DEFAULT_SCAN_INTERVAL_MS=30*60*1000;
 export interface RecordingScanState {file:string;size:number;mtimeMs:number}
 export function compactCatalogProbe(probe:any){
- const fields=['index','id','codec_type','codec_name','codec_tag_string','aacLcConfig','sample_fmt','start_pts','duration_ts','profile','level','coded_width','coded_height','width','height','pix_fmt','field_order','channels','channel_layout','sample_rate','time_base','r_frame_rate','avg_frame_rate','start_time','duration','tags','disposition','sample_aspect_ratio','display_aspect_ratio','bits_per_raw_sample','color_range','color_space','color_transfer','color_primaries','side_data_list'];
+ const fields=['index','id','codec_type','codec_name','codec_tag_string','aacLcConfig','aacLcClockIssue','audioGapPadding','aacOpeningClockChecked','sample_fmt','start_pts','duration_ts','profile','level','coded_width','coded_height','width','height','pix_fmt','field_order','channels','channel_layout','sample_rate','time_base','r_frame_rate','avg_frame_rate','start_time','duration','tags','disposition','sample_aspect_ratio','display_aspect_ratio','bits_per_raw_sample','color_range','color_space','color_transfer','color_primaries','side_data_list'];
  return {movDisplayHeader:probe.movDisplayHeader,inputFacts:inputFacts(probe),colorMetadataVersion:2,...(sourceProtection(probe)?{protection:sourceProtection(probe)}:{}),format:{duration:probe.format?.duration,format_name:probe.format?.format_name,start_time:probe.format?.start_time,size:probe.format?.size,bit_rate:probe.format?.bit_rate,tags:Object.fromEntries(['major_brand','minor_version','compatible_brands','creation_time'].filter(k=>probe.format?.tags?.[k]!==undefined).map(k=>[k,probe.format.tags[k]]))},executionDecoders:probe.executionDecoders,inputPictureStructure:probe.inputPictureStructure,inputPictureStructureEvidence:probe.inputPictureStructureEvidence,displayCadence:probe.displayCadence,streams:(probe.streams??[]).map((s:any)=>Object.fromEntries(fields.filter(k=>s[k]!==undefined).map(k=>[k,s[k]])))};
 }
 function waitForObservation<T>(work:Promise<T>,signal:AbortSignal){
@@ -85,7 +85,7 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
   const p=await policy();if(closed)return;stats.scanIntervalMs=p?.scanIntervalMs??DEFAULT_SCAN_INTERVAL_MS;stats.automaticEnabled=p?.enabled===true;
   if(!p?.enabled&&!force){stats.running=false;stats.queued=0;return;}
   new DiagnosticLog(directory).assertSeparate(folders());
-  db??=await openMediaIndex(directory);if(!stats.running){db.recoverProbes();db.queueHeaderProbes();db.queueMovDisplayHeaders();db.queueCadenceRefresh();stats.running=true;}
+  db??=await openMediaIndex(directory);if(!stats.running){db.recoverProbes();db.queueHeaderProbes();db.queueMovDisplayHeaders();db.queueAvcInputRefresh();db.queueAudioGapRefresh();db.queueCadenceRefresh();stats.running=true;}
   if(force||Date.now()-lastScan>=Math.max(1000,stats.scanIntervalMs)){
    if(!force&&dependencies.busy?.()){stats.deferredReason='playback-active';return;}
    stats.deferredReason=null;stats.scanState='scanning';stats.lastScanStartedAt=new Date().toISOString();stats.lastError=null;
@@ -125,7 +125,7 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
     const retry=priority&&previous?.retryAfter!==undefined;
     let cadence=previous;
     if(retry||needsCadenceRefresh(result.probe)){
-     cadence=await observeCadence?.(r.path,ctl.signal,hdrNormalizationPlan(result.probe)?.sampleFromPts?32:96);
+     cadence=await observeCadence?.(r.path,ctl.signal,hdrNormalizationPlan(result.probe)?.sampleFromPts?32:96,priority?6000:3000);
      if(cadence?.failure&&!retry)cadence={...cadence,retryAfter:Date.now()+cadenceRetryMs};
     }else if(refineFields&&previous&&needsMpeg2FieldDetail(previous)){
      const fresh=await observeCadence?.(r.path,ctl.signal);
@@ -185,7 +185,7 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
    return ready(observation(r));
   }
   if(closed||(!demand.has(key)&&demand.size>=2))throw Error('Cadence observation busy');
-  const signal=AbortSignal.any([AbortSignal.timeout(4250),...(request?[request]:[])]);
+  const signal=AbortSignal.any([AbortSignal.timeout(request?10000:7000),...(request?[request]:[])]);
   demand.set(key,(demand.get(key)??0)+1);
   try{
    while(!closed){
@@ -193,13 +193,18 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
     const fresh=index.get(r.objectId);
     assert.ok(fresh?.availability==='available'&&fresh.analysisKey===key,'Catalog source changed before observation');
     if(!needsObservation(fresh))return ready(observation(fresh));
-    if((observation(fresh)?.retryAfter??0)>Date.now())throw Error('Cadence observation cooling down');
+    const cached=observation(fresh);
+    if((cached?.retryAfter??0)>Date.now()&&(!request||cached?.failure!=='timeout'))throw Error('Cadence observation cooling down');
     const current=activeProbe;
-    if(!current)return ready(await waitForObservation(startProbe(index,fresh,true,refineMpeg2,refineFields),signal));
+    if(!current){
+     const result=await waitForObservation(startProbe(index,fresh,true,refineMpeg2,refineFields),signal);
+     if(request&&result?.retryAfter!==undefined&&result.failure==='timeout')continue;
+     return ready(result);
+    }
     if(current.row.analysisKey===key){
      try{
       const result=await waitForObservation(current.promise,signal);
-      if(refineMpeg2&&needsMpeg2CadenceDetail(result)||refineFields&&needsMpeg2FieldDetail(result))continue;
+      if(request&&result?.retryAfter!==undefined&&result.failure==='timeout'||refineMpeg2&&needsMpeg2CadenceDetail(result)||refineFields&&needsMpeg2FieldDetail(result))continue;
       return ready(result);
      }
      catch(error){signal.throwIfAborted();if(!current.controller.signal.aborted||closed)throw error;continue;}

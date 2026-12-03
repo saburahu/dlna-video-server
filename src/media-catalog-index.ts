@@ -98,6 +98,41 @@ export class MediaIndex {
  recoverProbes(){this.db.exec("UPDATE media SET probe_status='pending' WHERE probe_status='probing'");}
  queueHeaderProbes(){this.db.exec("UPDATE media SET probe_status='pending',probe_attempts=0 WHERE availability='available' AND probe_status='ready' AND json_valid(metadata) AND coalesce(json_extract(metadata,'$.colorMetadataVersion'),0)<2 AND EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s WHERE (instr(','||coalesce(json_extract(metadata,'$.format.format_name'),'')||',',',mp4,')>0 AND json_extract(s.value,'$.codec_name')='h264' OR instr(','||coalesce(json_extract(metadata,'$.format.format_name'),'')||',',',matroska,')>0 AND json_extract(s.value,'$.codec_name')='hevc'))");this.db.exec("UPDATE media SET probe_status='pending',probe_attempts=0 WHERE probe_status='ready' AND json_valid(metadata) AND json_extract(metadata,'$.inputPictureStructureEvidence') IS NULL AND EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s WHERE json_extract(s.value,'$.codec_name')='hevc' AND json_extract(s.value,'$.field_order') IS NULL)");}
  /** Enrich missing MOV header facts without changing identity, source key or cadence. */
+ queueAudioGapRefresh(){
+  if(this.value('audio_gap_refresh_v1'))return;
+  this.db.exec(`BEGIN IMMEDIATE;
+   UPDATE media SET probe_status='pending',probe_attempts=0,probe_retry_at=0
+   WHERE availability='available' AND probe_status='ready' AND json_valid(metadata) AND EXISTS(
+    SELECT 1 FROM json_each(metadata,'$.streams') s
+    WHERE json_extract(s.value,'$.aacLcClockIssue') IS NOT NULL AND json_extract(s.value,'$.aacOpeningClockChecked') IS NULL
+   );
+   INSERT OR IGNORE INTO state VALUES('audio_gap_refresh_v1',1);
+   COMMIT;`);
+ }
+ queueAvcInputRefresh(){
+  if(this.value('avc_input_refresh_v1'))return;
+  this.db.exec(`BEGIN IMMEDIATE;
+   UPDATE media SET probe_status='pending',probe_attempts=0,probe_retry_at=0
+   WHERE availability='available' AND (
+    (probe_status='ready' AND json_valid(metadata) AND EXISTS(
+      SELECT 1 FROM json_each(metadata,'$.streams') s
+      WHERE json_extract(s.value,'$.codec_name') IN ('pcm_u8','adpcm_ima_wav')
+      AND NOT EXISTS (SELECT 1 FROM json_each(metadata,'$.executionDecoders') d WHERE d.value=json_extract(s.value,'$.codec_name'))
+    ))
+    OR (probe_status='ready' AND json_valid(metadata) AND EXISTS(
+      SELECT 1 FROM json_each(metadata,'$.streams') s WHERE json_extract(s.value,'$.codec_name')='hevc' AND (
+       (json_extract(s.value,'$.pix_fmt')='yuv422p10le' AND json_extract(s.value,'$.color_transfer')='bt709' AND json_extract(metadata,'$.inputPictureStructure') IS NULL AND coalesce(json_extract(metadata,'$.inputPictureStructureEvidence.version'),0)<2)
+       OR (json_extract(s.value,'$.color_transfer')='arib-std-b67' AND EXISTS(
+         SELECT 1 FROM json_each(metadata,'$.streams') a WHERE json_extract(a.value,'$.codec_name')='aac' AND json_extract(a.value,'$.profile') IS NULL AND json_extract(a.value,'$.aacLcConfig') IS NULL
+       ))
+      )
+    ))
+    OR (probe_status='failed' AND container IN ('mp4','mov') AND
+      (probe_error LIKE 'AbortError:%' OR probe_error LIKE 'SyntaxError: Unexpected end of JSON input%'))
+   );
+   INSERT OR IGNORE INTO state VALUES('avc_input_refresh_v1',1);
+   COMMIT;`);
+ }
  queueMovDisplayHeaders(){
   this.db.function('needs_hdr_aac_config',{deterministic:true},metadata=>typeof metadata==='string'&&needsHdrAacConfig(JSON.parse(metadata))?1:0);
   this.db.exec(`UPDATE media SET probe_status='pending',probe_attempts=0

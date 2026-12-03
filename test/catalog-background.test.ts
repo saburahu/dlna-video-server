@@ -133,3 +133,23 @@ test('observed failure cools down, retries once and persists a terminal fallback
  assert.equal((await worker.prioritize(db,db.find(file)!))?.retryAfter,undefined);
  assert.equal(calls,2);assert.equal(worker.cadenceProgress(db).timeout,1);assert.equal(worker.cadenceProgress(db).completed,0);
 });
+
+test('foreground playback retries a cold cadence timeout without another request',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'cadence-foreground-retry-')),media=path.join(root,'media'),directory=path.join(root,'cache');
+ await fs.mkdir(media);const db=await openMediaIndex(directory);
+ const file=path.join(media,'source.mkv');await fs.writeFile(file,'fixture');await db.scan([media],directory);
+ const row=db.find(file)!;db.setMetadata(row.objectId,row,probe,1800);
+ const limits:(number|undefined)[]=[];
+ const worker=createCatalogBackground(directory,()=>[media],()=>{},{
+  observeCadence:async(_source,_signal,_frames,limit)=>{
+   limits.push(limit);
+   return limits.length===1?{version:1,cadence:'unknown',frames:0,spanSeconds:0,failure:'timeout'}:{version:1,cadence:'low',frames:96,spanSeconds:3.8};
+  },
+ });
+ t.after(async()=>{await worker.stop();db.close();await fs.rm(root,{recursive:true,force:true});});
+ const measured=await worker.prioritize(db,db.find(file)!,new AbortController().signal);
+ assert.equal(measured?.cadence,'low');
+ assert.deepEqual(limits,[6000,6000]);
+ assert.equal((await worker.prioritize(db,db.find(file)!))?.cadence,'low');
+ assert.equal(limits.length,2);
+});

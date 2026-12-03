@@ -1,3 +1,4 @@
+import {avcAudioNormalization,AVC_AUDIO_REPAIR_WINDOW_SECONDS} from './jit-audio-clock.js';
 import {AVC_5994_JIT} from './avc-5994-jit.js';
 import {Avc5994Presentation} from './avc-5994-presentation.js';
 import {hdrSpatialFilter,type HdrNormalizationPlan} from './hdr-normalization.js';
@@ -17,7 +18,7 @@ const require=createRequire(import.meta.url);
 const Packet=require('aribts/lib/packet') as new(b:Buffer)=>{decode():{PID:number;payload_unit_start_indicator:number;data_byte?:Buffer}};
 export interface JitStats {packets:number;audioFrames:number;videoPictures:number;pcrIntervals:number;maxPcrMs:number;ttsWraps:number;firstPcr?:number;lastPcr?:number;firstVideoPts?:number;lastVideoPts?:number;firstAudioPts?:number;lastAudioPts?:number;lastAudioFramePts?:number;minVideoDelta?:number;maxHeldBytes:number}
 export const newJitStats=():JitStats=>({packets:0,audioFrames:0,videoPictures:0,pcrIntervals:0,maxPcrMs:0,ttsWraps:0,maxHeldBytes:0});
-export interface JitSourceTransforms {videoOnly?:boolean;cameraTsTimeline?:boolean;avcFrameRate?:AvcFrameRate;audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
+export interface JitSourceTransforms {videoOnly?:boolean;cameraTsTimeline?:boolean;avcFrameRate?:AvcFrameRate;audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;normalizeAudioClock?:number;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
 export function jitArguments(source:string,minimumTicks:number,seconds:number,seek?:JitSeekPlan,clock?:QuantizedTimingPolicy,encoderNominalRate?:string,transforms:JitSourceTransforms={}){
  assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0&&seconds>0&&Number.isFinite(seconds));
  // A fixed output grid enforces the removal interval itself. Thinning source
@@ -35,7 +36,10 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
  a.splice(a.indexOf('-f'),0,...audioOutput,'-streamid','0:256',...(transforms.videoOnly?[]:['-streamid','1:257']),'-muxrate',String(highGrid?AVC_5994_JIT.muxrate:ENCODE_RECIPE.muxrate),'-output_ts_offset',String(ENCODE_RECIPE.commonShiftTicks/90000-2*ENCODE_RECIPE.muxdelay),'-flush_packets','1');
  if(transforms.audioStreamIndex!==undefined){assert.ok(Number.isSafeInteger(transforms.audioStreamIndex)&&transforms.audioStreamIndex>=0);const map=a.findIndex((x,i)=>x==='-map'&&a[i+1]==='0:a:0');assert.ok(map>=0);a[map+1]='0:'+transforms.audioStreamIndex;}
  if(seek){
-  if(!seek.decodeFromStart)a.splice(a.indexOf('-i'),0,'-ss',String(Math.max(0,seek.anchor.pts/90000-.001)));
+  if(!seek.decodeFromStart){
+   const preroll=(transforms.normalizeAudioClock===undefined?0:AVC_AUDIO_REPAIR_WINDOW_SECONDS)+.001;
+   a.splice(a.indexOf('-i'),0,'-ss',String(Math.max(0,seek.anchor.pts/90000-preroll)));
+  }
   const seed=seek.anchor.lastRetainedTimestamp,original=a[a.indexOf('-vf')+1];
   a[a.indexOf('-vf')+1]=fixedGrid
    ? `select='gte(round(t*90000),${seek.anchor.pts})',select='gte(round(t*90000),${seek.firstVideoTicks})',`+original
@@ -49,6 +53,10 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
  if(!transforms.videoOnly){
   if(a.includes('-af'))a[a.indexOf('-af')+1]+=','+audioClock;
   else a.splice(a.indexOf('-f'),0,'-af',audioClock);
+  if(transforms.normalizeAudioClock!==undefined){
+   const af=a.indexOf('-af')+1;
+   a[af]=[avcAudioNormalization(transforms.normalizeAudioClock),...(seek?[`atrim=start=${seek.audioTrimTicks/90000}`]:[]),'asettb=1/48000,ashowinfo,asetpts=STARTPTS+N'].join(',');
+  }
  }
  if(transforms.repairMp4AacOrigin&&(!seek||seek.decodeFromStart)){
   assert.ok(!transforms.reconcileAudioTimeline&&!transforms.resample&&!transforms.channelMix);

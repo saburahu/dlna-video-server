@@ -1,3 +1,4 @@
+import {recoverableAudioOpening,inspectAacOpeningClock} from './jit-audio-clock.js';
 import {AVC_5994_JIT} from './avc-5994-jit.js';
 import {receiverAvcFrameRate,createAvcFrameRateSettings,type ReceiverAvcFrameRate} from './receiver-avc-frame-rate.js';
 import {jitPlaybackProbe} from './mov-audio-selection.js';
@@ -34,8 +35,9 @@ import { execute, ffprobe,ffmpeg } from './prepare-executor.js';
 import {inspectMp4AacOrigin,mp4AacOriginCandidate,MP4_AAC_ORIGIN} from './mp4-aac-origin.js';
 import { createJitServer, JIT_FEATURES, JIT_PROTOCOL } from './jit-server.js';
 import { minimumRemovalTicks } from './cadence-normalization.js';
-import { seekCheckpoints, resolveJitSeek, jitPresentationStart, JitSeekUnavailableError, jitSeekFailureStatus } from './jit-seek.js';
+import { boundedGridSeek, usesBoundedAudioGridSeek, seekCheckpoints, resolveJitSeek, jitPresentationStart, JitSeekUnavailableError, jitSeekFailureStatus } from './jit-seek.js';
 import { parseTimeSeek, timeSeekErrorStatus } from './time-seek.js';
+import {avcSdrPixelConversion} from './jit-input-video.js';
 import {catalogJitCandidate} from './catalog-jit-candidate.js';
 import {chooseJitTiming,rejectJitTiming,type JitTimingMode} from './jit-timing-policy.js';
 import {installedJitDecoders} from './jit-source-support.js';
@@ -80,7 +82,10 @@ export const jitMetadataPath = (directory: string, fingerprint: Fingerprint) => 
 export function hevcFrameSequence(header:string){
  const values=(name:string)=>[...header.matchAll(new RegExp('\\b'+name+'\\s+[01]+\\s*=\\s*([01])','g'))].map(m=>Number(m[1]));
  const fields=values('field_seq_flag'),info=values('frame_field_info_present_flag');
- return fields.length&&info.length&&fields.every(v=>v===0)&&info.every(v=>v===0)?'frame-sequence':undefined;
+ const progressive=values('general_progressive_source_flag'),interlaced=values('general_interlaced_source_flag');
+ const progressiveSource=progressive.length>0&&interlaced.length>0&&progressive.every(v=>v===1)&&interlaced.every(v=>v===0);
+ // The picture timing SEI can be present in a frame sequence.
+ return fields.length&&info.length&&fields.every(v=>v===0)&&(info.every(v=>v===0)||progressiveSource)?'frame-sequence':undefined;
 }
 
 /** Metadata-only, lazy and persistent. Never collects a full frame JSON. */
@@ -95,13 +100,13 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
     probe.cameraTsClassification=await cameraTsClassification(fingerprint);
     headerProbe=true;
   }
-  if(probe.streams?.some((s:any)=>s.codec_type==='video'&&s.codec_name==='hevc'&&!s.field_order)&&!probe.inputPictureStructureEvidence){
+  if(probe.streams?.some((s:any)=>s.codec_type==='video'&&s.codec_name==='hevc'&&!s.field_order)&&(!probe.inputPictureStructureEvidence||!probe.inputPictureStructure&&probe.inputPictureStructureEvidence.version!==2&&probe.streams.some(avcSdrPixelConversion))){
     const result=await execute(ffmpeg(),['-nostdin','-hide_banner','-loglevel','info','-probesize','4194304','-analyzeduration','2000000','-i',fingerprint.path,'-map','0:v:0','-c:v','copy','-bsf:v','trace_headers','-frames:v','1','-f','null','-'],{windowsHide:true,timeout:30000,maxBuffer:1048576,signal});
     probe.inputPictureStructure=hevcFrameSequence(result.stderr);
-    probe.inputPictureStructureEvidence={status:'stream-header',reference:'HEVC SPS field_seq_flag / frame_field_info_present_flag; no decode',scope:'coded picture structure; source scan remains unknown'};headerProbe=true;
+    probe.inputPictureStructureEvidence={version:2,status:'stream-header',reference:'HEVC SPS field_seq_flag and progressive-source flags; no decode',scope:'coded picture structure; source scan remains unknown'};headerProbe=true;
   }
   if(/\.mov$/i.test(fingerprint.path)&&probe.streams?.some((s:any)=>s.codec_type==='video'&&(s.color_transfer==='arib-std-b67'||s.side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix')))&&(probe.movDisplayHeader?.version!==1||probe.movDisplayHeader?.issue==='clean-aperture-unverified'||probe.streams.filter((s:any)=>s.codec_type==='audio').length>1&&!probe.movDisplayHeader?.audioFacts)){probe.movDisplayHeader=await inspectMovDisplayHeader(fingerprint,signal);headerProbe=true;}
-  if(probe.movDisplayHeader?.version===1&&needsHdrAacConfig(probe)){
+  if(needsHdrAacConfig(probe)){
     const audio=probe.streams.find((s:any)=>s.codec_type==='audio');
     const result=await execute(ffprobe(),['-v','error','-probesize','4194304','-analyzeduration','2000000','-select_streams','a','-show_streams','-show_data','-show_entries','stream=index,extradata','-of','json',fingerprint.path],{windowsHide:true,timeout:10000,maxBuffer:256*1024,signal});
     const configs=JSON.parse(result.stdout).streams;
@@ -109,6 +114,21 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
     // Exact two-byte MPEG-4 AudioSpecificConfig: AAC-LC stereo, 1024 samples, no extensions.
     const expected=Number(audio.sample_rate)===44100?'1210':'1190';
     audio.aacLcConfig=typeof config==='string'&&/^\s*00000000: ([\da-f]{4})\s{2,}[^\r\n]*\s*$/i.exec(config)?.[1]?.toLowerCase()===expected;
+    headerProbe=true;
+  }
+  const audioStreams=probe.streams?.filter((s:any)=>s.codec_type==='audio')??[];
+  const track=audioStreams[0];
+  const gapAudio=audioStreams.length===1&&track.codec_name==='aac'&&(track.aacLcConfig===true||
+   !track.profile&&Number(track.sample_rate)===48000&&track.channels===2&&track.time_base==='1/48000')?track:undefined;
+  if(gapAudio&&!gapAudio.aacOpeningClockChecked){
+    const opening=await execute(ffprobe(),['-v','error','-select_streams','a:0','-read_intervals','%+1','-show_frames','-show_entries','frame=pts,nb_samples','-of','csv=p=0',fingerprint.path],{windowsHide:true,timeout:10000,maxBuffer:65536,signal});
+    const clockIssue=inspectAacOpeningClock(opening.stdout,Number(gapAudio.sample_rate),String(gapAudio.time_base));
+    if(gapAudio.aacLcConfig===true)gapAudio.aacLcClockIssue=clockIssue;
+    if(clockIssue&&!opening.stderr.trim()&&recoverableAudioOpening(opening.stdout,Number(gapAudio.sample_rate),String(gapAudio.time_base))){
+      gapAudio.audioGapPadding=true;
+      delete gapAudio.aacLcClockIssue;
+    }
+    gapAudio.aacOpeningClockChecked=true;
     headerProbe=true;
   }
   if(mp4AacOriginCandidate(probe)){
@@ -131,7 +151,7 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
       }
     }
   }
-  assert.ok(Number(probe.format?.duration) > 0);
+  assert.ok(Number.isFinite(Number(probe.format?.duration))&&Number(probe.format?.duration)>0,'Input duration unavailable from bounded header probe');
   const after = await fs.stat(fingerprint.path);
   assert.ok(after.size === fingerprint.size && after.mtimeMs === fingerprint.mtimeMs, 'Source changed during metadata probe');
   const decoders=await installedJitDecoders();if(JSON.stringify(probe.executionDecoders)!==JSON.stringify(decoders)){probe.executionDecoders=decoders;headerProbe=true;}
@@ -494,7 +514,10 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           if (range.start > 0) {
             const seekTiming=highProfile?highProfile.video.value.timing:timing;
             const minimum = minimumRemovalTicks(seekTiming.constraint).minimumTicks;
-            const seek = mpeg2 ? mpeg2Seek(range.start) : await deps.resolveSeek(entry.fingerprint.path, await deps.checkpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(highProfile?{timing:seekTiming,avcFrameRate:'60000/1001'}:chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock,preparationSignal(),Math.min(duration,range.start+3)), range.start,preparationSignal());
+            const seek = mpeg2 ? mpeg2Seek(range.start) :
+              usesBoundedAudioGridSeek(playbackProbe,receiverCfr===COMMON_AVC_CFR)
+               ? await boundedGridSeek(entry.fingerprint.path,range.start,duration,minimum,AbortSignal.any([AbortSignal.timeout(8000),...(preparationSignal()?[preparationSignal()!]:[])]))
+               : await deps.resolveSeek(entry.fingerprint.path, await deps.checkpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(highProfile?{timing:seekTiming,avcFrameRate:'60000/1001'}:chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock,preparationSignal(),Math.min(duration,range.start+3)), range.start,preparationSignal());
             actual = jitPresentationStart(seek,!mpeg2&&playbackProbe.streams?.every((s:any)=>s.codec_type!=='audio')===true);
           }
           check();res.writeHead(200, { 'Content-Type': 'video/vnd.dlna.mpeg-tts', 'Accept-Ranges': 'none', 'contentFeatures.dlna.org': mpeg2?MPEG2_JIT_FEATURES:JIT_FEATURES, 'transferMode.dlna.org': 'Streaming', 'TimeSeekRange.dlna.org': `npt=${Math.max(0, actual).toFixed(6)}-${(range.end ?? duration).toFixed(6)}/${duration.toFixed(6)}` }); res.end(); return;
@@ -503,7 +526,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         preparing.add(remote);
         let runtime: Runtime;
         try {
-          const key = snapshotHash(JSON.stringify({ fingerprint: entry.fingerprint, policy: p.policy, target: p.targetProfile, avc5994Compatibility:!!deps.avc5994Compatibility, avcOutputRevision:authorization.revision, avcFrameRate:highProfile?'60000/1001':undefined, avcRecipe:highProfile?AVC_5994_JIT.revision:undefined, deviceId:cap.deviceId,controlUrl:cap.controlUrl, receiverCfr, ...(fieldTrial?{mpeg2FieldMode:productFields?MPEG2_TEMPORAL_FIELDS_POLICY:'loopback-trial'}:{}), dualAudio:dual.plan, clientTrial:trial, sinkHash: cap.sinkHash,...(timingMode!=='original'?{timingChoice:{key:chosen.key,clock:chosen.clock}}:{}) }));
+          const key = snapshotHash(JSON.stringify({ fingerprint: entry.fingerprint, policy: p.policy, target: p.targetProfile, avc5994Compatibility:!!deps.avc5994Compatibility, avcOutputRevision:authorization.revision, avcFrameRate:highProfile?'60000/1001':undefined, avcRecipe:highProfile?AVC_5994_JIT.revision:undefined, deviceId:cap.deviceId,controlUrl:cap.controlUrl, receiverCfr,...(playbackProbe.streams?.some((s:any)=>s.audioGapPadding===true)?{audioClock:'source-normalized-audio-v2'}:{}), ...(fieldTrial?{mpeg2FieldMode:productFields?MPEG2_TEMPORAL_FIELDS_POLICY:'loopback-trial'}:{}), dualAudio:dual.plan, clientTrial:trial, sinkHash: cap.sinkHash,...(timingMode!=='original'?{timingChoice:{key:chosen.key,clock:chosen.clock}}:{}) }));
           for (const [id, old] of sessions) {
             if (id.startsWith(remote + '/') && (id !== sessionId || old.key !== key)) { await old.runtime.stop(); sessions.delete(id); }
             else if (!requests.has(id.slice(0,id.indexOf('/'))) && !old.runtime.status().active && id !== sessionId) sessions.delete(id);

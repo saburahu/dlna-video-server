@@ -124,3 +124,20 @@ test('MOV uses existing receiver/executor gates and rejects unverified orientati
  delete probe.streams[0].side_data_list;probe.streams[0].color_transfer='arib-std-b67';probe.inputFacts=inputFacts(probe);assert.equal(catalogJitCandidate(e,p,cap),undefined);
  const camera=entry();camera.filename='camera.mp4';const c=camera.lightweightProbe;c.format={format_name:'mov,mp4,m4a,3gp,3g2,mj2',duration:'65',tags:{major_brand:'XAVC'}};Object.assign(c.streams[0],{codec_name:'h264',profile:'High',level:51,width:3840,height:2160,coded_width:3840,coded_height:2160});Object.assign(c.streams[1],{codec_name:'pcm_s16be',channels:2,sample_rate:'48000'});c.executionDecoders=['h264','pcm_s16be'];const before=catalogJitCandidate(camera,p,cap);assert.ok(before);c.inputFacts=inputFacts(c);assert.deepEqual(catalogJitCandidate(camera,p,cap),before);assert.equal(before.execution.strategy,'full-transcode');assert.equal(before.execution.sourceAudioCodec,'pcm_s16be');assert.equal(before.execution.video.width,1920);
 });
+
+test('HEVC frame picture timing metadata is compatible with a progressive SPS',()=>{
+ const hdr='field_seq_flag 0 = 0\nframe_field_info_present_flag 1 = 1\ngeneral_progressive_source_flag 1 = 1\ngeneral_interlaced_source_flag 0 = 0';
+ assert.equal(hevcFrameSequence(hdr),'frame-sequence');
+ assert.equal(hevcFrameSequence(hdr.replace('general_interlaced_source_flag 0 = 0','general_interlaced_source_flag 1 = 1')),undefined);
+ assert.equal(hevcFrameSequence(hdr.replace('field_seq_flag 0 = 0','field_seq_flag 1 = 1')),undefined);
+});
+
+test('catalog diagnostics expose independent visual and decoder blockers',()=>{
+ const e=entry();
+ Object.assign(e.lightweightProbe.streams[0],{pix_fmt:'yuv422p10le',field_order:'unknown'});
+ const reasons:string[]=[];
+ const withoutAudioDecoder=structuredClone(p);
+ withoutAudioDecoder.policy.capabilities.decoders=withoutAudioDecoder.policy.capabilities.decoders.filter(d=>d.codec!=='aac');
+ assert.equal(catalogJitCandidate(e,withoutAudioDecoder,cap,reasons),undefined);
+ for(const label of ['decoded-pixel-format-unsupported','picture-scan-unverified','audio execution capability unavailable'])assert.ok(reasons.includes(label),JSON.stringify(reasons));
+});

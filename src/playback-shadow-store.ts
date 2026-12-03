@@ -1,3 +1,4 @@
+import {avcSdrPixelConversion,decodedPixelFormat} from './jit-input-video.js';
 import {selectedDeviceDescription} from './device-description-scope.js';
 import {receiverCompatibilityAxes} from './receiver-compatibility-axes.js';
 import {receiverPlaybackProfile} from './receiver-playback-profile.js';
@@ -116,13 +117,14 @@ export function createShadowStore(directory: string, recordingFolders: () => str
 export function sourceFromProbe(file: string, fingerprint: { size: number; mtimeMs: number }, probe: any): SourceSnapshot {
   const video = probe.streams?.find((s: any) => s.codec_type === 'video'), audio = probe.streams?.find((s: any) => s.codec_type === 'audio');
   if (!video) throw new Error('No video stream');
+  const pixel=decodedPixelFormat(video.pix_fmt);
   const format = probe.format?.format_name ?? '', container = format.includes('mpegts') ? 'mpegts' : format.includes('matroska') ? 'matroska' : format.includes('mp4') || format.includes('mov') ? 'mp4' : format;
   const times: number[] = (probe.frames ?? []).filter((f: any) => f.media_type === 'video').map((f: any) => Math.round(Number(f.best_effort_timestamp_time ?? f.pts_time) * 90000));
   const ordered = times.length > 0 && times.every((t, i) => Number.isSafeInteger(t) && (!i || t > times[i - 1]));
   return { version: SHADOW_VERSION, fingerprint: { path: path.resolve(file), ...fingerprint }, analyzedAt: new Date().toISOString(), scanScope: 'bounded first ~150s; ffprobe display timeline, not full source HRD audit',
     characteristics: { ...(sourceProtection(probe)?{protection:sourceProtection(probe)}:{}),transport: { container, framing: container === 'mpegts' ? (probe.cameraTsClassification?.packetSize===192?'tts192':'ts188') : 'file', mime: container === 'mp4' ? 'video/mp4' : container === 'mpegts' ? 'video/mpeg' : ({avi:'video/x-msvideo',asf:'video/x-ms-asf',ogg:'video/ogg',mpeg:'video/mpeg'} as Record<string,string>)[container]??'video/x-matroska', seek: 'byte' },
       video: { codec: video.codec_name, profile: video.profile, level: video.level, codedWidth: video.coded_width || video.width, codedHeight: video.coded_height || video.height,...(video.display_aspect_ratio?{displayAspectRatio:video.display_aspect_ratio}:{}),
-        bitDepth: video.pix_fmt?.includes('10') ? 10 : ['yuv420p','yuvj420p'].includes(video.pix_fmt) ? 8 : undefined, chroma: /^yuvj?420/.test(video.pix_fmt??'') ? '420' : undefined,...((video.color_range==='pc'||video.pix_fmt==='yuvj420p')?{fullRange:true}:{}),
+        bitDepth:pixel?.bitDepth,chroma:pixel?.chroma,...((video.color_range==='pc'||pixel?.jpegRange)?{fullRange:true}:{}),...(avcSdrPixelConversion(video)?{avcSdrPixelConversion:true as const}:{}),
         scan: video.field_order === 'progressive' ? 'progressive' : ['tt', 'bb', 'tb', 'bt'].includes(video.field_order) ? 'interlaced' : undefined,
         ...(ordered ? { displayTicks: times, timebase: 90000 } : {}) },
       ...(audio ? { audio: { codec: audio.codec_name, format: audio.codec_name === 'aac' ? 'aac-unspecified-mpeg-id' : audio.codec_name, channels: audio.channels, sampleRate: Number(audio.sample_rate) } } : {}),

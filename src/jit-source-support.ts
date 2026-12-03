@@ -7,7 +7,7 @@ import type {ExecutionCapabilities,MediaCharacteristics} from './playback-decisi
 import {LEGACY_VIDEO_DECODERS} from './source-codecs.js';
 export {LEGACY_VIDEO_DECODERS} from './source-codecs.js';
 export const JIT_VIDEO_DECODERS=['h264','hevc','mpeg2video',...LEGACY_VIDEO_DECODERS] as const;
-export const JIT_AUDIO_DECODERS=['aac','pcm_s16be','pcm_s16le','ac3','mp3','flac','opus','wmav1','wmav2','wmapro','wmalossless','vorbis','mp2'] as const;
+export const JIT_AUDIO_DECODERS=['aac','pcm_s16be','pcm_s16le','pcm_u8','adpcm_ima_wav','ac3','mp3','flac','opus','wmav1','wmav2','wmapro','wmalossless','vorbis','mp2'] as const;
 const listings=new Map<string,Promise<string[]>>();
 export function parseInstalledJitDecoders(listing:string){
  const aliases:Record<string,string>={msmpeg4v3:'msmpeg4'};
@@ -24,10 +24,13 @@ export function jitSourceCapabilities(base:ExecutionCapabilities,probe:any):Exec
  const extra=(probe.executionDecoders??[]).filter((c:unknown):c is string=>typeof c==='string'&&allowed.has(c));
  return {...base,decoders:[...base.decoders,...extra.filter((c:string)=>!base.decoders.some(d=>d.codec===c)).map((codec:string)=>({codec,available:true}))]};
 }
-export function assertJitSource(source:MediaCharacteristics,hdr?:HdrNormalizationPlan,videoOnly=false){
+export function jitSourcePixelFormat(video:MediaCharacteristics['video'],hdr?:HdrNormalizationPlan,avc=false){
+ return video.bitDepth===(hdr?10:8)&&video.chroma==='420'||avc&&!hdr&&video.avcSdrPixelConversion===true;
+}
+export function assertJitSource(source:MediaCharacteristics,hdr?:HdrNormalizationPlan,videoOnly=false,avc=false){
  assert.ok(!source.protection,'Encrypted/protected source unsupported');
  assert.ok((JIT_VIDEO_DECODERS as readonly string[]).includes(source.video.codec),'Unsupported source video decoder');
  if(hdr)assert.ok(['hlg1000-sdr100-mobius-v1','hlg1000-sdr203-bt2446a-v2a'].includes(hdr.version)&&source.video.codec==='hevc'&&source.video.bitDepth===10&&source.video.scan!=='interlaced'&&source.video.codedWidth===hdr.input.width&&Math.abs(source.video.codedHeight!-hdr.input.height)<=16,'HDR source/plan mismatch');
- assert.ok(source.video.bitDepth===(hdr?10:8)&&source.video.chroma==='420'&&(['progressive','interlaced'].includes(source.video.scan??'')||(source.video.codec==='hevc'||(LEGACY_VIDEO_DECODERS as readonly string[]).includes(source.video.codec))&&source.video.scan===undefined),'Unsupported source pixel/scan format');
- const a=source.audio;assert.ok(!a&&videoOnly||a&&(JIT_AUDIO_DECODERS as readonly string[]).includes(a.codec)&&[1,2,6].includes(a.channels!)&&[8000,11025,12000,16000,22050,24000,32000,44100,48000,96000].includes(a.sampleRate!),'Unsupported/missing source audio or layout/rate');
+ assert.ok(jitSourcePixelFormat(source.video,hdr,avc)&&(['progressive','interlaced'].includes(source.video.scan??'')||(source.video.codec==='hevc'||(LEGACY_VIDEO_DECODERS as readonly string[]).includes(source.video.codec))&&source.video.scan===undefined),'Unsupported source pixel/scan format');
+ const a=source.audio;assert.ok(!a&&videoOnly||a&&(JIT_AUDIO_DECODERS as readonly string[]).includes(a.codec)&&(avc||!['pcm_u8','adpcm_ima_wav'].includes(a.codec))&&[1,2,6].includes(a.channels!)&&([8000,11025,12000,16000,22050,24000,32000,44100,48000,96000].includes(a.sampleRate!)||avc&&a.codec==='pcm_u8'&&Number.isSafeInteger(a.sampleRate)&&a.sampleRate!>=8000&&a.sampleRate!<=48000),'Unsupported/missing source audio or layout/rate');
 }

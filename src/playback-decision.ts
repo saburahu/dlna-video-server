@@ -18,7 +18,7 @@ export interface MediaCharacteristics {
   transport: Transport;
   video: { codec: string; profile?: string; level?: number; codedWidth?: number; codedHeight?: number;
     bitDepth?: number; chroma?: string; scan?: string; dpbFrames?: number; bitrate?: number; cpbBits?: number;
-    displayAspectRatio?:string; fullRange?:boolean; displayTicks?: readonly number[]; removalTicks?: readonly number[]; timebase?: number; cachedCadence?:CachedCadenceSummary };
+    displayAspectRatio?:string; fullRange?:boolean; avcSdrPixelConversion?:true; displayTicks?: readonly number[]; removalTicks?: readonly number[]; timebase?: number; cachedCadence?:CachedCadenceSummary };
   audio?: { codec: string; format?: string; channels?: number; sampleRate?: number };
   /** Metadata/syntax validation performed by an external read-only inspector. */
   validation: Rule<boolean>;
