@@ -197,3 +197,25 @@ test('temporal field evidence cannot override the ordinary MPEG-2 technical gate
  }
  assert.equal(mpeg2FieldSelection({...original,streams:[video]},true).reason,'existing-technical-gate');
 });
+
+test('explicit BT.709 full-range input can use the same high AVC cadence as limited-range input',()=>{
+ for(const [pix_fmt,codec_name] of [['yuvj420p','h264'],['yuv420p10le','hevc']]){
+  for(const rate of ['60000/1001','60/1']){
+   const [n,d]=rate.split('/').map(Number);
+   const video={codec_type:'video',codec_name,field_order:'progressive',pix_fmt,color_range:'pc',
+    color_space:'bt709',color_primaries:'bt709',color_transfer:'bt709',r_frame_rate:rate,avg_frame_rate:rate};
+   const probe={format:{format_name:'mov,mp4'},streams:[video,{codec_type:'audio'}],
+    displayCadence:classifyDisplayCadence(frames(n/d))};
+   assert(avcHighRateCandidate(probe));
+   assert(avcHighRateEligible(probe));
+   assert.equal(commonAvcCadence(probe,true,true),COMMON_AVC_CFR);
+   assert.equal(commonAvcCadence(probe,true,false),undefined);
+   for(const change of [{color_range:'unknown'},{color_transfer:'arib-std-b67'},{field_order:'tt'}]){
+    assert.equal(avcHighRateCandidate({...probe,streams:[{...video,...change},probe.streams[1]]}),false);
+   }
+  }
+ }
+ const args=jitArguments('full.mp4',1407,10,undefined,undefined,undefined,{receiverCfr:COMMON_AVC_CFR,avcFrameRate:'60000/1001',fullRange:true});
+ assert.match(args[args.indexOf('-vf')+1],/fps=60000\/1001.*scale=.*in_range=pc:out_range=tv/);
+ assert.equal(args[args.indexOf('-color_range')+1],'tv');
+});

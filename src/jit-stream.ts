@@ -103,7 +103,7 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
   if(fixedGrid){
    // Keep the decoded-PTS audit and seek gates before sampling. Bound spatial
    // work by the output rate, including a later dense section of a low-fps input.
-   const vf=a.indexOf('-vf')+1,spatial=transforms.hdrNormalization?(transforms.hdrNormalization.version==='hlg1000-sdr203-bt2446a-v2a'?'libplacebo=':'zscale='):'scale=';assert.ok(a[vf].includes(spatial),'CFR spatial stage');
+   const vf=a.indexOf('-vf')+1,spatial=transforms.hdrNormalization?'libplacebo=':'scale=';assert.ok(a[vf].includes(spatial),'CFR spatial stage');
    a[vf]=a[vf].replace(spatial,fps+','+spatial)+`,trim=end=${seconds}`;
   }else a[a.indexOf('-vf')+1]+=','+fps+`,trim=end=${seconds}`;
  }

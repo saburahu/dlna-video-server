@@ -23,8 +23,18 @@ export function seekPacketPicture(f:Readonly<Record<string,string|undefined>>,sc
 /** Packet timestamps only, bounded reorder queue; one picture/AU packet is required.
  * No video decode or encode. Fail closed if reorder exceeds bound/duplicate timestamps. */
 export class PacketTimelineError extends Error {}
-export function packetPictures(source:string,interval?:string,signal?:AbortSignal){return sourcePictures(source,interval,false,signal);}
-export function decodedPictures(source:string,interval?:string,signal?:AbortSignal){return sourcePictures(source,interval,true,signal);}
+/** MOV/MP4 stores the video timescale in the track header. Reuse it only
+ * when the existing fingerprinted probe identifies a single video track. */
+export function seekTrackTimeBase(probe:any):string|undefined{
+ if(!String(probe?.format?.format_name).split(',').some(kind=>kind==='mov'||kind==='mp4'))return;
+ const video=probe.streams?.filter((stream:any)=>stream.codec_type==='video')??[];
+ if(video.length!==1||video[0].disposition?.attached_pic||typeof video[0].time_base!=='string')return;
+ const timeBase=video[0].time_base;
+ if(!/^[1-9]\d*\/[1-9]\d*$/.test(timeBase)||!timeBase.split('/').map(Number).every(Number.isSafeInteger))return;
+ return timeBase;
+}
+export function packetPictures(source:string,interval?:string,signal?:AbortSignal,timeBase?:string){return sourcePictures(source,interval,false,signal,timeBase);}
+export function decodedPictures(source:string,interval?:string,signal?:AbortSignal,timeBase?:string){return sourcePictures(source,interval,true,signal,timeBase);}
 
 export function usesBoundedAudioGridSeek(probe:any,fixedGrid:boolean){
  return fixedGrid&&probe.streams?.some((s:any)=>s.codec_type==='audio'&&s.audioGapPadding===true)&&
@@ -33,11 +43,11 @@ export function usesBoundedAudioGridSeek(probe:any,fixedGrid:boolean){
 
 /** Fixed-grid plans can use a local decoded random-access window. No prior
  * picture is used to seed a greedy VFR selector on this path. */
-export async function boundedGridSeek(source:string,requested:number,duration:number,minimumTicks:number,signal:AbortSignal){
+export async function boundedGridSeek(source:string,requested:number,duration:number,minimumTicks:number,signal:AbortSignal,timeBase?:string){
  const start=Math.max(0,requested-2),end=Math.min(duration,requested+2);
  const target=Math.ceil(requested*90000);
  let anchor:PictureRecord|undefined,last:PictureRecord|undefined;
- for await(const picture of decodedPictures(source,`${start}%${end}`,signal)){
+ for await(const picture of decodedPictures(source,`${start}%${end}`,signal,timeBase)){
   last=picture;
   if(picture.key&&picture.pts<=target)anchor=picture;
   if(picture.pts>=target&&anchor){
@@ -48,10 +58,10 @@ export async function boundedGridSeek(source:string,requested:number,duration:nu
  }
  throw new JitSeekUnavailableError(requested,last);
 }
-async function* sourcePictures(source:string,interval:string|undefined,decoded:boolean,signal?:AbortSignal){
+async function* sourcePictures(source:string,interval:string|undefined,decoded:boolean,signal?:AbortSignal,timeBase?:string){
  signal?.throwIfAborted();
- const probe=JSON.parse((await execute(ffprobe(),['-v','error','-select_streams','v:0','-show_streams','-of','json',source],{windowsHide:true,timeout:30000,maxBuffer:1048576,signal})).stdout);
- const [n,d]=probe.streams[0].time_base.split('/').map(Number),scale=n*90000/d;
+ const trackTimeBase=timeBase??JSON.parse((await execute(ffprobe(),['-v','error','-select_streams','v:0','-show_streams','-of','json',source],{windowsHide:true,timeout:30000,maxBuffer:1048576,signal})).stdout).streams[0].time_base;
+ const [n,d]=trackTimeBase.split('/').map(Number),scale=n*90000/d;
  // A bounded channel permits the async consumer to propagate subprocess backpressure.
  const controller=new AbortController();const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();const queue:PictureRecord[]=[];let wake:()=>void=()=>{},resume:()=>void=()=>{},done=false,error:unknown,index=0,previous=-Infinity;
  const sorted:PictureRecord[]=[];
@@ -61,13 +71,13 @@ async function* sourcePictures(source:string,interval:string|undefined,decoded:b
  try{while(!done||queue.length){if(!queue.length){await new Promise<void>(r=>wake=r);continue;}yield queue.shift()!;resume();}await task;if(error)throw error;}finally{signal?.removeEventListener('abort',abort);controller.abort();resume();await task;}
 }
 const jobs=new SharedJitJobs<SeekCache>();
-export async function seekCheckpoints(source:string,minimumTicks:number,policyFingerprint:string,directory='data/jit-seek-cache',analysisDirectory='data/detailed-analysis',experimentalClock?:QuantizedTimingPolicy,signal?:AbortSignal,throughSeconds?:number){
+export async function seekCheckpoints(source:string,minimumTicks:number,policyFingerprint:string,directory='data/jit-seek-cache',analysisDirectory='data/detailed-analysis',experimentalClock?:QuantizedTimingPolicy,signal?:AbortSignal,throughSeconds?:number,timeBase?:string){
  signal?.throwIfAborted();const st=await fs.stat(source),fingerprint={path:path.resolve(source),size:st.size,mtimeMs:st.mtimeMs};const key=snapshotHash(JSON.stringify({fingerprint,policyFingerprint,minimumTicks,version:SEEK_CHECKPOINT_VERSION,...(experimentalClock?{experimentalClock}: {})}));
  const result=await jobs.run(path.resolve(directory)+'/'+key,async signal=>{const file=path.join(directory,key+'.json');try{const c:SeekCache=JSON.parse(await fs.readFile(file,'utf8'));const {checksum,...body}=c;assert.equal(checksum,snapshotHash(JSON.stringify(body)));assert.equal(c.version,SEEK_CHECKPOINT_VERSION);assert.deepEqual(c.fingerprint,fingerprint);assert.equal(c.minimumTicks,minimumTicks);assert.equal(c.policyFingerprint,policyFingerprint);assert.ok(c.checkpoints.length&&c.frames>0);assert.ok((c.scannedThrough??c.duration)>=Math.min(c.duration,throughSeconds??c.duration));if(c.timestampSource==='decoded'){assert.ok(c.decodedTimeline);const fp=await fileFingerprint(c.decodedTimeline.path);assert.equal(fp.sha256,c.decodedTimeline.sha256);assert.equal(fp.size,c.decodedTimeline.size);}return c;}catch{}
  let pictures:AsyncIterable<PictureRecord>,duration:number,origin:string;
  const analysisKey=snapshotHash(JSON.stringify({fingerprint,version:FULL_ANALYSIS_VERSION}));
  try{const a:FullAnalysis=JSON.parse(await fs.readFile(path.join(analysisDirectory,analysisKey,'analysis.json'),'utf8'));assert.deepEqual(a.fingerprint,fingerprint);const fp=await fileFingerprint(a.timeline.path);assert.equal(fp.sha256,a.timeline.sha256);assert.equal(fp.size,a.timeline.size);pictures=readPictures(a.timeline.path);duration=a.durationSeconds;origin='fingerprint/checksum-validated compact detailed cache';}
- catch{signal.throwIfAborted();const p=JSON.parse((await execute(ffprobe(),['-v','error','-show_format','-of','json',source],{windowsHide:true,timeout:30000,maxBuffer:1048576,signal})).stdout);duration=Number(p.format.duration);pictures=packetPictures(source,throughSeconds===undefined?undefined:`%${Math.min(duration,throughSeconds)}`,signal);origin='on-demand packet timestamp scan; no full decode/encode';}
+ catch{signal.throwIfAborted();const p=JSON.parse((await execute(ffprobe(),['-v','error','-show_format','-of','json',source],{windowsHide:true,timeout:30000,maxBuffer:1048576,signal})).stdout);duration=Number(p.format.duration);pictures=packetPictures(source,throughSeconds===undefined?undefined:`%${Math.min(duration,throughSeconds)}`,signal,timeBase);origin='on-demand packet timestamp scan; no full decode/encode';}
  let selector=new IncrementalSelection(minimumTicks),checkpoints:SeekCheckpoint[]=[],timestampSource:'packet'|'decoded'='packet';let decodedTimeline:SeekCache['decodedTimeline'];
  const collect=async(input:AsyncIterable<PictureRecord>)=>{for await(const p of input){if(p.key||p.index===0)checkpoints.push({pts:p.pts,index:p.index,lastRetainedTimestamp:selector.last?.pts});selector.push(experimentalClock?{...p,pts:reconstructTimestamp(p.pts,experimentalClock).pts}:p);}};
  try{await collect(pictures);}catch(e){if(!(e instanceof PacketTimelineError))throw e;
@@ -75,13 +85,13 @@ export async function seekCheckpoints(source:string,minimumTicks:number,policyFi
  // Do not sort, repair, or relax validation of the decoded display timeline.
  selector=new IncrementalSelection(minimumTicks);checkpoints=[];timestampSource='decoded';
  await fs.mkdir(directory,{recursive:true});const timelinePath=path.join(directory,key+'.'+randomUUID()+'.pictures.bin'),temporaryTimeline=timelinePath+'.'+randomUUID()+'.tmp',out=await fs.open(temporaryTimeline,'wx');
- const recorded=(async function*(){const buffer:Buffer[]=[];for await(const p of decodedPictures(source,throughSeconds===undefined?undefined:`%${Math.min(duration,throughSeconds)}`,signal)){buffer.push(pictureBytes(p));if(buffer.length>=512){await out.writeFile(Buffer.concat(buffer));buffer.length=0;}yield p;}if(buffer.length)await out.writeFile(Buffer.concat(buffer));})();
+ const recorded=(async function*(){const buffer:Buffer[]=[];for await(const p of decodedPictures(source,throughSeconds===undefined?undefined:`%${Math.min(duration,throughSeconds)}`,signal,timeBase)){buffer.push(pictureBytes(p));if(buffer.length>=512){await out.writeFile(Buffer.concat(buffer));buffer.length=0;}yield p;}if(buffer.length)await out.writeFile(Buffer.concat(buffer));})();
  let collected=false;try{await collect(recorded);collected=true;}finally{await out.close();if(!collected)await fs.rm(temporaryTimeline,{force:true});}
  await fs.rename(temporaryTimeline,timelinePath);decodedTimeline=await fileFingerprint(timelinePath);origin='on-demand decoded display timestamp fallback after ambiguous packet timeline';}
  assert.ok(checkpoints.length&&Number.isFinite(duration));signal?.throwIfAborted();const after=await fs.stat(source);assert.equal(after.size,st.size);assert.equal(after.mtimeMs,st.mtimeMs);
  const cache:SeekCache={version:SEEK_CHECKPOINT_VERSION,fingerprint,minimumTicks,policyFingerprint,duration,frames:selector.count,checkpoints,origin,timestampSource,scannedThrough:Math.min(duration,throughSeconds??duration),...(decodedTimeline?{decodedTimeline}:{}),...(experimentalClock?{experimentalClock}: {})};cache.checksum=snapshotHash(JSON.stringify(cache));await fs.mkdir(directory,{recursive:true});const temporary=file+'.'+randomUUID()+'.tmp';try{await fs.writeFile(temporary,JSON.stringify(cache));await fs.rename(temporary,file);}finally{await fs.rm(temporary,{force:true});}return JSON.parse(JSON.stringify(cache)) as SeekCache;},signal);
  signal?.throwIfAborted();
- if((result.scannedThrough??result.duration)<Math.min(result.duration,throughSeconds??result.duration))return seekCheckpoints(source,minimumTicks,policyFingerprint,directory,analysisDirectory,experimentalClock,signal,throughSeconds);
+ if((result.scannedThrough??result.duration)<Math.min(result.duration,throughSeconds??result.duration))return seekCheckpoints(source,minimumTicks,policyFingerprint,directory,analysisDirectory,experimentalClock,signal,throughSeconds,timeBase);
  return result;
 }
 export function jitPresentationStart(seek:JitSeekPlan|undefined,videoOnly:boolean){
@@ -135,17 +145,17 @@ export class JitSeekUnavailableError extends Error {
 export function jitSeekFailureStatus(error:unknown,timeSeekRequested:boolean):416|503{
  return timeSeekRequested&&error instanceof JitSeekUnavailableError&&error.lastPicture!==undefined?416:503;
 }
-export async function resolveJitSeek(source:string,cache:SeekCache,requested:number,signal?:AbortSignal){assert.ok(requested>=0&&requested<cache.duration);assert.ok((cache.scannedThrough??cache.duration)>requested,'Seek exceeds validated checkpoint coverage');const target=Math.ceil(requested*90000);let anchor=cache.timestampSource==='decoded'?cache.checkpoints[0]:cache.checkpoints.filter(p=>p.pts<=target).at(-1)??cache.checkpoints[0];let last=anchor.lastRetainedTimestamp,firstVideoTicks:number|undefined,indexFallback:string|undefined,lastPicture:{pts:number;duration:number}|undefined,anchorFound=cache.timestampSource==='decoded';
+export async function resolveJitSeek(source:string,cache:SeekCache,requested:number,signal?:AbortSignal,timeBase?:string){assert.ok(requested>=0&&requested<cache.duration);assert.ok((cache.scannedThrough??cache.duration)>requested,'Seek exceeds validated checkpoint coverage');const target=Math.ceil(requested*90000);let anchor=cache.timestampSource==='decoded'?cache.checkpoints[0]:cache.checkpoints.filter(p=>p.pts<=target).at(-1)??cache.checkpoints[0];let last=anchor.lastRetainedTimestamp,firstVideoTicks:number|undefined,indexFallback:string|undefined,lastPicture:{pts:number;duration:number}|undefined,anchorFound=cache.timestampSource==='decoded';
  // Ambiguous packet timelines require decoding from the beginning: FFmpeg's best-effort
  // timestamp fault counters reset on decoder restart. A later keyframe alone cannot
  // reproduce those counters. Read the validated compact timeline, then pre-roll from 0.
- for await(const p of cache.timestampSource==='decoded'?readPictures(cache.decodedTimeline!.path):packetPictures(source,`${Math.max(0,anchor.pts/90000-.001)}%${Math.min(cache.duration,requested+3)}`,signal)){signal?.throwIfAborted();lastPicture={pts:p.pts,duration:p.duration};if(p.pts<anchor.pts)continue;if(p.pts===anchor.pts)anchorFound=true;if(!anchorFound)break;const pts=cache.experimentalClock?reconstructTimestamp(p.pts,cache.experimentalClock).pts:p.pts;const keep=last===undefined||pts-last>=cache.minimumTicks;if(keep){last=pts;if(pts>=target){firstVideoTicks=pts;break;}}}
+ for await(const p of cache.timestampSource==='decoded'?readPictures(cache.decodedTimeline!.path):packetPictures(source,`${Math.max(0,anchor.pts/90000-.001)}%${Math.min(cache.duration,requested+3)}`,signal,timeBase)){signal?.throwIfAborted();lastPicture={pts:p.pts,duration:p.duration};if(p.pts<anchor.pts)continue;if(p.pts===anchor.pts)anchorFound=true;if(!anchorFound)break;const pts=cache.experimentalClock?reconstructTimestamp(p.pts,cache.experimentalClock).pts:p.pts;const keep=last===undefined||pts-last>=cache.minimumTicks;if(keep){last=pts;if(pts>=target){firstVideoTicks=pts;break;}}}
  if(firstVideoTicks===undefined&&cache.timestampSource!=='decoded'){
   // Some old ASF/AVI indexes return EOF for an otherwise valid timestamp.
   // Replay the original packet sequence and greedy state from its first anchor;
   // pre-roll the encoder from the same point. No sorting/repair/clock relaxation.
   anchor=cache.checkpoints[0];last=anchor.lastRetainedTimestamp;
-  for await(const p of packetPictures(source,`%${Math.min(cache.duration,requested+3)}`,signal)){
+  for await(const p of packetPictures(source,`%${Math.min(cache.duration,requested+3)}`,signal,timeBase)){
    lastPicture={pts:p.pts,duration:p.duration};if(p.pts<anchor.pts)continue;const pts=cache.experimentalClock?reconstructTimestamp(p.pts,cache.experimentalClock).pts:p.pts;
    if(last===undefined||pts-last>=cache.minimumTicks){last=pts;if(pts>=target){firstVideoTicks=pts;break;}}
   }

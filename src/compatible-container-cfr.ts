@@ -50,8 +50,8 @@ export function avcHighRateCandidate(probe:any):boolean {
  const progressive=video?.field_order==='progressive'||(oriented||avcSdrPixelConversion(video))&&video?.codec_name==='hevc'&&!video.field_order&&probe.inputPictureStructure==='frame-sequence';
  return !!video && rate!==undefined && average!==undefined && average>=55 &&
   (rate===60000/1001||rate===60 ? average<=61 : oriented&&rate>60&&average>61) &&
-  ['h264','hevc'].includes(video.codec_name)&&progressive&&(video.pix_fmt==='yuv420p'||avcSdrPixelConversion(video)) &&
-  video.color_range==='tv'&&[video.color_space,video.color_primaries,video.color_transfer].every(value=>value==='bt709') &&
+  ['h264','hevc'].includes(video.codec_name)&&progressive&&(video.pix_fmt==='yuv420p'||video.pix_fmt==='yuvj420p'&&video.color_range==='pc'||avcSdrPixelConversion(video)) &&
+  ['tv','pc'].includes(video.color_range)&&[video.color_space,video.color_primaries,video.color_transfer].every(value=>value==='bt709') &&
   (oriented||!video.tags?.rotate&&!video.side_data_list?.some((item:any)=>/display matrix/i.test(item.side_data_type??''))) &&
   !video.side_data_list?.some((item:any)=>/dovi|mastering display|content light/i.test(item.side_data_type??'')) &&
   probe.streams.filter((stream:any)=>stream.codec_type==='audio').length===1;

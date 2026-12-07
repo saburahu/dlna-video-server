@@ -33,7 +33,7 @@ import {jitEncoderCancellation,waitJitDrain} from './jit-cancellation.js';
 import {JitRequestQueue} from './jit-request-queue.js';
 import assert from 'node:assert/strict';import {promises as fs} from 'node:fs';import path from 'node:path';import {spawn} from 'node:child_process';import {createServer,type IncomingMessage,type ServerResponse} from 'node:http';import {randomUUID} from 'node:crypto';
 import {ffmpeg,ffprobe,execute,ENCODE_RECIPE} from './prepare-executor.js';import {decidePlayback} from './playback-decision.js';import {minimumRemovalTicks} from './cadence-normalization.js';import {acquireCapability,sourceFromProbe,shadowDirectory,type RegisteredDmp} from './playback-shadow-store.js';import type {ArtifactVerification} from './verified-artifact.js';import {DiagnosticLog} from './diagnostic-log.js';import {jitArguments,tsPackets,normalizeJitAudio,liveTts,jpBlocks,startupBlocks,newJitStats} from './jit-stream.js';
-import {seekCheckpoints,resolveJitSeek,boundedGridSeek,usesBoundedAudioGridSeek,aviOriginSeek,mpeg2AviOriginSeek,MPEG2_AVI_ORIGIN_PROBE_SECONDS,JitSeekUnavailableError,jitSeekFailureStatus,jitPresentationStart,type JitSeekPlan} from './jit-seek.js';
+import {seekCheckpoints,resolveJitSeek,boundedGridSeek,usesBoundedAudioGridSeek,seekTrackTimeBase,aviOriginSeek,mpeg2AviOriginSeek,MPEG2_AVI_ORIGIN_PROBE_SECONDS,JitSeekUnavailableError,jitSeekFailureStatus,jitPresentationStart,type JitSeekPlan} from './jit-seek.js';
 import {snapshotHash} from './playback-shadow.js';
 import {parseTimeSeek,timeSeekErrorStatus} from './time-seek.js';
 import {detectCapabilities} from './transcode-capabilities.js';import {prepareBackend} from './prepare-executor.js';
@@ -58,7 +58,7 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
  if(loopbackFieldTrial)assert.ok(mpeg2&&config.address==='127.0.0.1'&&!config.experimentalClock,'MPEG-2 field trial requires an isolated loopback MPEG-2 runtime');
  if(productFields)assert.ok(mpeg2&&!config.experimentalClock&&mpeg2FieldSelection(runtime.probe,true).mode==='B','MPEG-2 temporal fields require source cadence evidence');
  const backend=mpeg2?{id:'software-mpeg2',encoder:'mpeg2video'}:prepareBackend(await (backendJob??=detectCapabilities()),'software');if(mpeg2){const encoders=await execute(ffmpeg(),['-hide_banner','-encoders'],{windowsHide:true,timeout:10000,maxBuffer:1048576});assert.match(encoders.stdout,/\bmpeg2video\s/,'MPEG-2 encoder unavailable');}log('JIT_BACKEND',{backend,scope:'short hardware/encoder initialization only; no source analysis or encoding at server startup'});
- if(runtime?.timingAuthorization)assert.equal(runtime.timingAuthorization.targetTimingFingerprint,snapshotHash(JSON.stringify(v.timing)));const minimum=mpeg2?3003:minimumRemovalTicks(v.timing.constraint).minimumTicks;const seekPolicy=snapshotHash(JSON.stringify(config.avcFrameRate?{timing:v.timing,avcFrameRate:config.avcFrameRate}:config.experimentalClock?{timing:v.timing,clock:config.experimentalClock}:v.timing));const checkpoint=(signal?:AbortSignal,throughSeconds?:number)=>seekCheckpoints(config.source,minimum,seekPolicy,'data/jit-seek-cache','data/detailed-analysis',config.experimentalClock,signal,throughSeconds);let lastResult:unknown;
+ if(runtime?.timingAuthorization)assert.equal(runtime.timingAuthorization.targetTimingFingerprint,snapshotHash(JSON.stringify(v.timing)));const minimum=mpeg2?3003:minimumRemovalTicks(v.timing.constraint).minimumTicks;const seekPolicy=snapshotHash(JSON.stringify(config.avcFrameRate?{timing:v.timing,avcFrameRate:config.avcFrameRate}:config.experimentalClock?{timing:v.timing,clock:config.experimentalClock}:v.timing));let lastResult:unknown;
  const handler=(req:IncomingMessage,res:ServerResponse,receivedAt=performance.now(),requestId:string=randomUUID())=>(async()=>{const requestAt=receivedAt;const preparation=new AbortController();res.once('close',()=>preparation.abort());const u=new URL(req.url??'/',`http://${config.address}:${config.port}`);
  const remote=req.socket.remoteAddress?.replace(/^::ffff:/,'');
  if(((loopbackFieldTrial||!!config.avcFrameRate)&&remote!=='127.0.0.1'&&remote!=='::1'&&!(legacyJpExperiment&&remote===capability.remoteIp.replace(/^::ffff:/,'')))||(productFields&&remote!==capability.remoteIp.replace(/^::ffff:/,''))){res.writeHead(403).end();return;}
@@ -73,6 +73,8 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
  let requested=0,end:number|undefined,seek:JitSeekPlan|undefined;
  const seekHeader=req.headers['timeseekrange.dlna.org'];
  const metadata=runtime?.probe??JSON.parse((await execute(ffprobe(),['-v','error','-show_format','-of','json',config.source],{windowsHide:true,timeout:30000,maxBuffer:1048576})).stdout),duration=Number(metadata.format.duration);
+ const timeBase=seekTrackTimeBase(metadata);
+ const checkpoint=(signal?:AbortSignal,throughSeconds?:number)=>seekCheckpoints(config.source,minimum,seekPolicy,'data/jit-seek-cache','data/detailed-analysis',config.experimentalClock,signal,throughSeconds,timeBase);
  const videoOnly=!mpeg2&&metadata.streams?.every((s:any)=>s.codec_type!=='audio')===true;
  const camera=cameraTsInput(metadata);
  const indexedGapAudio=usesBoundedAudioGridSeek(metadata,config.receiverCfr===COMMON_AVC_CFR);
@@ -84,9 +86,9 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
     audioTrimTicks:Math.ceil(requested*90000/1920)*1920,minimumTicks:minimum,
     policyFingerprint:'camera-ts-cfr-v1',preRollSeconds:(firstVideoTicks-anchor)/90000} satisfies JitSeekPlan;
   }
-  if(indexedGapAudio)return boundedGridSeek(config.source,requested,duration,minimum,AbortSignal.any([signal,AbortSignal.timeout(8000)]));
+  if(indexedGapAudio)return boundedGridSeek(config.source,requested,duration,minimum,AbortSignal.any([signal,AbortSignal.timeout(8000)]),timeBase);
   const cache=await checkpoint(signal,Math.min(duration,requested+3));
-  const resolved=await resolveJitSeek(config.source,cache,requested,signal);
+  const resolved=await resolveJitSeek(config.source,cache,requested,signal,timeBase);
   return applyOriginReplay?aviOriginSeek(resolved,metadata.format?.format_name,cache):resolved;
  };
  if(seekHeader){try{assert.equal(typeof seekHeader,'string');const range=parseTimeSeek(seekHeader as string,duration);requested=range.start;end=range.end;}catch(e){res.writeHead(timeSeekErrorStatus(e),headers);res.end('Invalid TimeSeekRange');return;}}
@@ -104,7 +106,7 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
  if(requested>0&&mpeg2){
   seek=mpeg2Seek(requested);
   if(/^wma/.test(metadata.streams?.find((s:any)=>s.codec_type==='audio')?.codec_name??'')){
-   const cache=await checkpoint(preparation.signal,Math.min(duration,requested+3)),sourceSeek=await resolveJitSeek(config.source,cache,requested,preparation.signal);
+   const cache=await checkpoint(preparation.signal,Math.min(duration,requested+3)),sourceSeek=await resolveJitSeek(config.source,cache,requested,preparation.signal,timeBase);
    seek={...seek,anchor:sourceSeek.anchor,preRollSeconds:seek.firstVideoTicks/90000-sourceSeek.anchor.pts/90000,indexFallback:sourceSeek.indexFallback??'Validated source keyframe pre-roll for packet-dependent WMA decoding'};
    log('SEEK_STATE',{seek,cacheOrigin:cache.origin,checkpoints:cache.checkpoints.length,stateResolutionSeconds:(performance.now()-begin)/1000});
   }else if(metadata.format?.format_name?.split(',').includes('avi')&&seek.firstVideoTicks<Math.min(duration,MPEG2_AVI_ORIGIN_PROBE_SECONDS)*90000){

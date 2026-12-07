@@ -21,10 +21,10 @@ export function avcSdrPixelConversion(video: any) {
  const format = decodedPixelFormat(video?.pix_fmt);
  if (!format || !ordinarySdr(video)) return false;
  if (format.bitDepth === 8 && format.chroma === '422' && video.codec_name === 'mjpeg' && format.jpegRange) return true;
- if (!['h264', 'hevc'].includes(video.codec_name) || format.chroma !== '422') return false;
- return format.bitDepth === 10 &&
-  ['tv', 'pc'].includes(video.color_range) &&
-  ['bt709', 'smpte170m', 'bt470bg'].includes(video.color_space) &&
-  ['bt709', 'smpte170m', 'bt470bg'].includes(video.color_primaries) &&
-  ['bt709', 'smpte170m', 'bt470bg'].includes(video.color_transfer);
+ if (!['h264', 'hevc'].includes(video.codec_name) || format.bitDepth !== 10 || !['tv', 'pc'].includes(video.color_range)) return false;
+ if (format.chroma !== '420' && format.chroma !== '422') return false;
+ // The common scaler supports both sampling layouts. Require full BT.709
+ // signaling for 4:2:0 and preserve the existing 4:2:2 SDR contract.
+ const supportedColour = format.chroma === '422' ? ['bt709', 'smpte170m', 'bt470bg'] : ['bt709'];
+ return [video.color_space, video.color_primaries, video.color_transfer].every(value => supportedColour.includes(value));
 }

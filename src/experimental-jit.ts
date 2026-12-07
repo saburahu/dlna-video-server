@@ -35,7 +35,7 @@ import { execute, ffprobe,ffmpeg } from './prepare-executor.js';
 import {inspectMp4AacOrigin,mp4AacOriginCandidate,MP4_AAC_ORIGIN} from './mp4-aac-origin.js';
 import { createJitServer, JIT_FEATURES, JIT_PROTOCOL } from './jit-server.js';
 import { minimumRemovalTicks } from './cadence-normalization.js';
-import { boundedGridSeek, usesBoundedAudioGridSeek, seekCheckpoints, resolveJitSeek, jitPresentationStart, JitSeekUnavailableError, jitSeekFailureStatus } from './jit-seek.js';
+import { boundedGridSeek, usesBoundedAudioGridSeek, seekTrackTimeBase, seekCheckpoints, resolveJitSeek, jitPresentationStart, JitSeekUnavailableError, jitSeekFailureStatus } from './jit-seek.js';
 import { parseTimeSeek, timeSeekErrorStatus } from './time-seek.js';
 import {avcSdrPixelConversion} from './jit-input-video.js';
 import {catalogJitCandidate} from './catalog-jit-candidate.js';
@@ -523,10 +523,11 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           if (range.start > 0) {
             const seekTiming=highProfile?highProfile.video.value.timing:timing;
             const minimum = minimumRemovalTicks(seekTiming.constraint).minimumTicks;
+            const timeBase=seekTrackTimeBase(inspected.probe);
             const seek = mpeg2 ? mpeg2Seek(range.start) :
               usesBoundedAudioGridSeek(playbackProbe,receiverCfr===COMMON_AVC_CFR)
-               ? await boundedGridSeek(entry.fingerprint.path,range.start,duration,minimum,AbortSignal.any([AbortSignal.timeout(8000),...(preparationSignal()?[preparationSignal()!]:[])]))
-               : await deps.resolveSeek(entry.fingerprint.path, await deps.checkpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(highProfile?{timing:seekTiming,avcFrameRate:'60000/1001'}:chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock,preparationSignal(),Math.min(duration,range.start+3)), range.start,preparationSignal());
+               ? await boundedGridSeek(entry.fingerprint.path,range.start,duration,minimum,AbortSignal.any([AbortSignal.timeout(8000),...(preparationSignal()?[preparationSignal()!]:[])]),timeBase)
+               : await deps.resolveSeek(entry.fingerprint.path, await deps.checkpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(highProfile?{timing:seekTiming,avcFrameRate:'60000/1001'}:chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock,preparationSignal(),Math.min(duration,range.start+3),timeBase), range.start,preparationSignal(),timeBase);
             actual = jitPresentationStart(seek,!mpeg2&&playbackProbe.streams?.every((s:any)=>s.codec_type!=='audio')===true);
           }
           check();res.writeHead(200, { 'Content-Type': 'video/vnd.dlna.mpeg-tts', 'Accept-Ranges': 'none', 'contentFeatures.dlna.org': mpeg2?MPEG2_JIT_FEATURES:JIT_FEATURES, 'transferMode.dlna.org': 'Streaming', 'TimeSeekRange.dlna.org': `npt=${Math.max(0, actual).toFixed(6)}-${(range.end ?? duration).toFixed(6)}/${duration.toFixed(6)}` }); res.end(); return;

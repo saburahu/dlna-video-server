@@ -70,6 +70,7 @@
     "package.json",
     "packaging/Audit-cache.cmd",
     "packaging/HDR-INSTALL.md",
+    "packaging/HDR-PATHS.md",
     "packaging/Setup.cmd",
     "packaging/archive.ps1",
     "packaging/audit-pcr-cache.mjs",
@@ -112,6 +113,7 @@
     "packaging/release-notes/0.6.1-rc.1.md",
     "packaging/release-notes/0.6.1-rc.2.md",
     "packaging/release-notes/0.6.1-rc.3.md",
+    "packaging/release-notes/0.6.1-rc.4.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/runtime-files.mjs",
@@ -519,7 +521,7 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "004e008a95ebab7316ec5a136f11edab227f163fe39b028896eb2cde186a7bf8"
+      "sha256": "732837036b067588f9ce1b8d519d4346ff8ec52bb98400e8d39ccd4f4353fb39"
     },
     "CHANGELOG.md": {
       "models": [
@@ -527,7 +529,7 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "9cbcf494d964d5f776be0307f3c1542a19ee8da4dc66348cd67bd6cdca70a39d"
+      "sha256": "b0cbdeba1f10d6b3286bce6e4391f7fc6ccefde108e97b58555e52c1aaf5a9f4"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [

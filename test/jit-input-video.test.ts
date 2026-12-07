@@ -9,7 +9,7 @@ const fingerprint={size:42,mtimeMs:0};
 const bt709={color_range:'tv',color_space:'bt709',color_primaries:'bt709',color_transfer:'bt709'};
 const avc={codec_type:'video',codec_name:'h264',field_order:'progressive',width:1920,height:1080,profile:'High',level:42,pix_fmt:'yuv420p'};
 const audio={codec_type:'audio',codec_name:'pcm_s16be',channels:2,sample_rate:'48000'};
-function probe(video=avc, track=audio){
+function probe(video: typeof avc & Partial<typeof bt709>=avc, track=audio){
  const result={format:{format_name:'mov,mp4,m4a,3gp,3g2,mj2',duration:'12.5'},streams:[video,track]};
  return {...result,inputFacts:inputFacts(result)};
 }
@@ -22,6 +22,25 @@ test('common AVC scales BT.709 10-bit 4:2:2 without widening the MPEG-2 executor
  assert.equal(movInputIssue(filename,p),undefined);
  assert.doesNotThrow(()=>assertJitSource(s,undefined,false,true));
  assert.throws(()=>assertJitSource(s),/pixel\/scan/);
+});
+
+test('common AVC accepts explicitly signaled BT.709 10-bit 4:2:0',()=>{
+ for(const codec_name of ['h264','hevc'])for(const color_range of ['tv','pc']){
+  const p=probe({...avc,...bt709,color_range,codec_name,pix_fmt:'yuv420p10le',profile:codec_name==='hevc'?'Main 10':'High 10'});
+  const {characteristics:s}=sourceFromProbe(filename,fingerprint,p);
+  assert.equal(s.video.bitDepth,10);
+  assert.equal(s.video.chroma,'420');
+  assert.equal(s.video.fullRange===true,color_range==='pc');
+  assert.equal(movInputIssue(filename,p),undefined);
+  assert.doesNotThrow(()=>assertJitSource(s,undefined,false,true));
+  assert.throws(()=>assertJitSource(s),/pixel\/scan/);
+ }
+ for(const change of [{color_range:'unknown'},{color_space:'unknown'},{color_primaries:'unknown'},
+  {color_transfer:'unknown'},{color_transfer:'arib-std-b67'},{color_transfer:'smpte2084'},
+  {pix_fmt:'yuv444p10le'},{pix_fmt:'yuv420p12le'}]){
+  const p=probe({...avc,...bt709,codec_name:'hevc',pix_fmt:'yuv420p10le',...change});
+  assert.throws(()=>assertJitSource(sourceFromProbe(filename,fingerprint,p).characteristics,undefined,false,true),/pixel\/scan/);
+ }
 });
 
 test('unsupported HDR or unknown high-depth color cannot use the SDR converter',()=>{

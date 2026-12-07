@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {promises as fs} from 'node:fs';import path from 'node:path';import os from 'node:os';import {createHash} from 'node:crypto';
 import {checkpointSelection,seekCheckpoints} from '../src/jit-seek.js';import {pictureBytes,IncrementalSelection,FULL_ANALYSIS_VERSION,type PictureRecord} from '../src/full-cadence.js';import {selectCompatiblePictures} from '../src/cadence-normalization.js';import {snapshotHash} from '../src/playback-shadow.js';import {jitArguments} from '../src/jit-stream.js';import {parseTimeSeek} from '../src/time-seek.js';import {JIT_FEATURES} from '../src/jit-server.js';
-import {seekPacketPicture,SEEK_CHECKPOINT_VERSION,resolveJitSeek,JitSeekUnavailableError,jitSeekFailureStatus,packetPictures,decodedPictures} from '../src/jit-seek.js';
+import {seekTrackTimeBase,seekPacketPicture,SEEK_CHECKPOINT_VERSION,resolveJitSeek,JitSeekUnavailableError,jitSeekFailureStatus,packetPictures,decodedPictures} from '../src/jit-seek.js';
 test('legal unknown packet duration preserves exact VFR PTS and checkpoint selection',()=>{
  const fields=[{pts:'0',duration:'N/A',flags:'K__'},{pts:'4004',duration:'N/A',flags:'___'},{pts:'8008',flags:'___'}];
  const p=fields.map(f=>seekPacketPicture(f,1));assert.deepEqual(p.map(x=>x.pts),[0,4004,8008]);assert.ok(p.every(x=>x.duration===0));assert.equal(checkpointSelection(p,2989)[0].pts,0);
@@ -40,4 +40,15 @@ test('Ambiguous-packet display cache seeks from decoder origin, not a later keyf
 
 test('Aborted packet/decoded scans do not start a subprocess',async()=>{
  const c=new AbortController();c.abort();for(const read of [packetPictures,decodedPictures]){await assert.rejects(async()=>{for await(const _ of read('missing-source.mp4',undefined,c.signal)){}},{name:'AbortError'});}
+});
+
+test('Seek reuses only an unambiguous MOV/MP4 track timescale',()=>{
+ const video={codec_type:'video',time_base:'1/60000'};
+ const probe={format:{format_name:'mov,mp4,m4a,3gp,3g2,mj2'},streams:[video,{codec_type:'audio',time_base:'1/48000'}]};
+ assert.equal(seekTrackTimeBase(probe),'1/60000');
+ for(const streams of [[video,video],[{...video,time_base:'1/0'}],[{...video,time_base:'N/A'}],
+  [{...video,time_base:'1/999999999999999999999'}],[{...video,disposition:{attached_pic:1}}]]){
+  assert.equal(seekTrackTimeBase({...probe,streams}),undefined);
+ }
+ assert.equal(seekTrackTimeBase({...probe,format:{format_name:'mpegts'}}),undefined);
 });
