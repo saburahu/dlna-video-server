@@ -69,6 +69,7 @@
     "package-lock.json",
     "package.json",
     "packaging/Audit-cache.cmd",
+    "packaging/HDR-COLOUR-AUDIT.md",
     "packaging/HDR-INSTALL.md",
     "packaging/HDR-PATHS.md",
     "packaging/Setup.cmd",
@@ -114,6 +115,7 @@
     "packaging/release-notes/0.6.1-rc.2.md",
     "packaging/release-notes/0.6.1-rc.3.md",
     "packaging/release-notes/0.6.1-rc.4.md",
+    "packaging/release-notes/0.6.1-rc.5.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/runtime-files.mjs",
@@ -190,6 +192,7 @@
     "src/experimental-ssdp.ts",
     "src/experimental-video-clock.ts",
     "src/experimental-vui.ts",
+    "src/ffmpeg-log-lines.ts",
     "src/file-fingerprint.ts",
     "src/folder-index.ts",
     "src/full-cadence.ts",
@@ -198,8 +201,10 @@
     "src/full-hrd.ts",
     "src/full-process.ts",
     "src/full-validator.ts",
+    "src/hdr-decoded-audit.ts",
     "src/hdr-jit-pipeline.ts",
     "src/hdr-normalization.ts",
+    "src/hdr-output-colour.ts",
     "src/hrd-audit.ts",
     "src/http-transfer-observer.ts",
     "src/image-delivery.ts",
@@ -387,9 +392,11 @@
     "test/fixtures/receiver-observations.json",
     "test/folder-library.test.ts",
     "test/full-duration.test.ts",
+    "test/hdr-colour-audit.test.ts",
     "test/hdr-high-compatibility.test.ts",
     "test/hdr-jit-pipeline.test.ts",
     "test/hdr-normalization.test.ts",
+    "test/hdr-output-colour.test.ts",
     "test/hrd-audit.test.ts",
     "test/http-local-pcr.test.ts",
     "test/http-pacing.test.ts",
@@ -521,7 +528,7 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "732837036b067588f9ce1b8d519d4346ff8ec52bb98400e8d39ccd4f4353fb39"
+      "sha256": "87179bf0ef9062078146dfefaba0b19c803ac0e490e9f9e5a92cd79f6023f22e"
     },
     "CHANGELOG.md": {
       "models": [
@@ -529,7 +536,7 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "b0cbdeba1f10d6b3286bce6e4391f7fc6ccefde108e97b58555e52c1aaf5a9f4"
+      "sha256": "69524e23c65c5978d086621076f231a8ee691fbf72237b8ebb9203c9383420b3"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [

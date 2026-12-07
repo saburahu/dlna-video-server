@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {hdrNormalizationPlan,HdrDecodedAudit} from '../src/hdr-normalization.js';
+import {hdrNormalizationPlan} from '../src/hdr-normalization.js';
 import {inputFacts,movInputIssue} from '../src/input-facts.js';
 import {jitArguments} from '../src/jit-stream.js';import {COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
 const fixture=():any=>({inputPictureStructure:'frame-sequence',format:{format_name:'mov,mp4',duration:'10'},streams:[{index:0,codec_type:'video',codec_name:'hevc',profile:'Main 10',pix_fmt:'yuv420p10le',width:1920,height:1080,coded_width:1920,coded_height:1080,sample_aspect_ratio:'1:1',color_range:'tv',color_space:'bt2020nc',color_primaries:'bt2020',color_transfer:'arib-std-b67',r_frame_rate:'30/1',avg_frame_rate:'30/1',side_data_list:[{side_data_type:'DOVI configuration record',dv_profile:8,dv_bl_signal_compatibility_id:4,bl_present_flag:1,el_present_flag:0,rpu_present_flag:1}]},{index:1,codec_type:'audio',codec_name:'aac',profile:'LC',sample_rate:'48000',channels:2,channel_layout:'stereo'}]});
@@ -14,16 +14,6 @@ test('HDR BT.2446A filter preserves the existing AAC and transport arguments',()
  for(const key of ['-af','-c:a','-profile:a','-ar','-ac','-b:a','-x264-params','-muxrate','-muxdelay','-pcr_period','-output_ts_offset'])assert.equal(hdr[hdr.indexOf(key)+1],normal[normal.indexOf(key)+1]);
  assert.throws(()=>jitArguments('generic.mov',2989,10,undefined,undefined,undefined,{hdrNormalization:plan}),/HDR requires/);
 });
-test('decoded HDR changes and missing colour evidence fail closed',()=>{
- const plan=hdrNormalizationPlan(fixture())!,audit=new HdrDecodedAudit(plan);
- audit.push('n: 0 pts: 0 pts_time:0 fmt:yuv420p10le sar:1/1 s:1920x1080 i:P');audit.push('color_range:tv color_space:bt2020nc color_primaries:bt2020 color_trc:arib-std-b67');audit.finish();
- assert.throws(()=>new HdrDecodedAudit(plan).push('n: 0 pts: 0 fmt:yuv420p sar:1/1 s:1920x1080'),/pixel format/);
- assert.throws(()=>audit.push('color_range:tv color_space:bt709 color_primaries:bt709 color_trc:bt709'),/colour|Incomplete/);
- assert.throws(()=>new HdrDecodedAudit(plan).finish(),/Incomplete/);
- const mixed=new HdrDecodedAudit(plan);mixed.push('[ashowinfo] n:119 pts:132546 pts_time:2.7 fmt:fltp channels:2 rate:48000 n: 47 pts: 1176 pts_time:1.96 fmt:yuv420p10le sar:0/1 s:1920x1080 i:P');mixed.push('color_range:tv color_space:bt2020nc color_primaries:bt2020 color_trc:arib-std-b67');mixed.finish();assert.equal(mixed.frames,1);
- const split=new HdrDecodedAudit(plan);split.push('n: 0 pts: 0 fmt:yuv420p10le sar:1/1 s:1920x1080');split.push('color_range:tv color_space:bt2020ncn:330 pts:367718 pts_time:7 fmt:fltp channels:2 chlayout:stereo rate:48000 nb_samples:1114 checksum:A plane_checksums: [ B C ]');split.push('color_primaries:bt2020 color_trc:arib-std-b67');split.finish();const checksum=new HdrDecodedAudit(plan);checksum.push('n: 0 pts: 0 fmt:yuv420p10le sar:1/1 s:1920x1080');checksum.push('color_range:tv color_space:bt2020ncplane_checksums: [ ABC DEF ]');checksum.push('color_primaries:bt2020 color_trc:arib-std-b67');checksum.finish();
-});
-
 import {promises as fs} from 'node:fs';import path from 'node:path';import os from 'node:os';import {execute,ffmpeg} from '../src/prepare-executor.js';
 test('HLG reference linearization matches independently computed luminance and gamut',async t=>{
  try{await execute(ffmpeg(),['-version']);}catch{t.skip('FFmpeg required');return;}
@@ -47,7 +37,7 @@ test('verified MOV HLG can use mixed progressive PTS and exact AAC-LC config evi
  assert.equal(hdrNormalizationPlan(p),undefined);
  a.aacLcConfig=true;
  assert.equal(hdrNormalizationPlan(p)?.sampleFromPts,true);
- assert.equal(hdrNormalizationPlan(p)?.temporalConversion,undefined);
+ assert.equal(hdrNormalizationPlan(p)?.highRateInput,undefined);
  a.profile='HE-AAC';
  assert.equal(hdrNormalizationPlan(p),undefined);
  delete a.profile;

@@ -20,7 +20,7 @@ export const HDR_HOST_UNAVAILABLE='hdr-host-unavailable';
 
 export function selectHdrAmf(host:HdrHostCapability|undefined,plan:HdrNormalizationPlan|undefined,rate:string|undefined){
  return host?.ready===true&&host.acceleration===HDR_AMF_RECIPE&&rate==='60000/1001'&&
-  !!plan?.temporalConversion&&plan.amfGeometry===true;
+  !!plan?.highRateInput&&plan.amfGeometry===true;
 }
 
 export function selectHdrAcceleration(host:HdrHostCapability|undefined,plan:HdrNormalizationPlan|undefined,rate:string|undefined):HdrAcceleration|undefined {
@@ -35,7 +35,7 @@ export interface HdrNormalizationPlan {
  input:{codec:'hevc';width:number;height:number;bitDepth:10;chroma:'420';transfer:'arib-std-b67'|'smpte2084';primaries:'bt2020';matrix:'bt2020nc';range:'tv'};
  amfGeometry?:true;
  sampleFromPts?:true;
- temporalConversion?:{policy:'hdr-high-pts-to-2997-v1';sourceHeaderRate:string;targetRate:'30000/1001';quality:string};
+ highRateInput?:true;
  fitWidth:number;fitHeight:number;
  referencePeakNits:1000;targetNits:203;
  dolbyVision:'absent'|'profile8-ccid4-base-layer-only';
@@ -72,33 +72,14 @@ export function hdrNormalizationPlan(probe:any):HdrNormalizationPlan|undefined {
  const dar=geometry.plan?.displayDar??(sar&&Number(sar[2])>0?v.width*Number(sar[1])/Number(sar[2])/v.height:header?.sar?v.width*header.sar[0]/header.sar[1]/v.height:undefined);
  if(!dar||!Number.isFinite(dar)||dar<1/16||dar>16)return;
  const amfGeometry=v.width===3840&&v.height===2160&&dar===16/9&&!geometry.plan?.rotation;
- return {...(amfGeometry?{amfGeometry:true as const}:{}),...(sampleFromPts?{sampleFromPts:true as const}:{}),...(high?{temporalConversion:{policy:'hdr-high-pts-to-2997-v1' as const,sourceHeaderRate:v.r_frame_rate,targetRate:'30000/1001' as const,quality:'PTS-based sampling retains normal speed and audio; about half the temporal samples of 60p'}}:{}),version:'hlg1000-sdr203-bt2446a-v2a',input:{codec:'hevc',width:v.width,height:v.height,bitDepth:10,chroma:'420',transfer:v.color_transfer,primaries:'bt2020',matrix:'bt2020nc',range:'tv'},fitWidth:dar>=16/9?1920:Math.max(2,Math.round(1080*dar/2)*2),fitHeight:dar>=16/9?Math.max(2,Math.round(1920/dar/2)*2):1080,referencePeakNits:1000,targetNits:203,dolbyVision:dv.length?'profile8-ccid4-base-layer-only':'absent',dynamicMetadataApplied:false};
+ return {...(amfGeometry?{amfGeometry:true as const}:{}),...(sampleFromPts?{sampleFromPts:true as const}:{}),...(high?{highRateInput:true as const}:{}),version:'hlg1000-sdr203-bt2446a-v2a',input:{codec:'hevc',width:v.width,height:v.height,bitDepth:10,chroma:'420',transfer:v.color_transfer,primaries:'bt2020',matrix:'bt2020nc',range:'tv'},fitWidth:dar>=16/9?1920:Math.max(2,Math.round(1080*dar/2)*2),fitHeight:dar>=16/9?Math.max(2,Math.round(1920/dar/2)*2):1080,referencePeakNits:1000,targetNits:203,dolbyVision:dv.length?'profile8-ccid4-base-layer-only':'absent',dynamicMetadataApplied:false};
 }
 /** Tone map the verified HEVC base layer to the common BT.709 Limited output. */
 export function hdrSpatialFilter(plan:HdrNormalizationPlan){
  return `libplacebo=w=${plan.fitWidth}:h=${plan.fitHeight}:format=yuv420p:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:tonemapping=bt.2446a:gamut_mode=perceptual:peak_detect=0:apply_dolbyvision=0:contrast_recovery=0:upscaler=lanczos:downscaler=lanczos:dither_temporal=0,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,setsar=1,setfield=prog,sidedata=mode=delete`;
 }
 export function requireHdrFilters(){return requireHdrColourTool();}
-export class HdrDecodedAudit {
- frames=0;colourFrames=0;
- private colour:Record<string,string>={};
- constructor(readonly plan:HdrNormalizationPlan,readonly acceleration?:HdrAcceleration){}
- push(line:string){
-  // FFmpeg may insert its CR-terminated status write inside an av_log field.
-  line=line.replace(/frame=\s*\d+\s+fps=\s*[\d.]+\s+q=\s*-?[\d.]+[^\r\n]*\r/g,'');
-  for(const record of line.split(/(?=\bn:\s*\d+\s+pts:)/)){const m=/^n:\s*\d+\s+pts:.*?\bfmt:(\S+).*?\bs:(\d+)x(\d+)/.exec(record);if(m){const resized=this.acceleration===HDR_AMF_RECIPE;assert.equal(m[1],resized?'p010le':this.acceleration===HDR_VULKAN_RECIPE?'vulkan':'yuv420p10le','HDR decoded pixel format changed');assert.equal(+m[2],resized?this.plan.fitWidth:this.plan.input.width);assert.equal(+m[3],resized?this.plan.fitHeight:this.plan.input.height);this.frames++;}}
-  // FFmpeg audio/video log writes can interleave inside a colour record.
-  // Assemble all four fields before checking; incomplete records still fail EOF.
-  const clean=line.replace(/n:\d+ pts:.*?plane_checksums:\s*\[[^\]]*\]/g,'').replace(/plane_checksums:\s*\[[^\]]*\]/g,'').replace(/checksum:[0-9A-F]+/gi,'');
-  for(const m of clean.matchAll(/color_(range|space|primaries|trc):([a-z0-9-]+)/g)){
-   assert.equal(this.colour[m[1]],undefined,'Duplicate or incomplete HDR colour record');this.colour[m[1]]=m[2];
-   if(Object.keys(this.colour).length===4){assert.deepEqual(this.colour,{range:'tv',space:'bt2020nc',primaries:'bt2020',trc:this.plan.input.transfer},'HDR decoded colour changed or missing');this.colourFrames++;this.colour={};}
-  }
- }
- finish(){assert.ok(this.frames>0&&this.colourFrames===this.frames&&Object.keys(this.colour).length===0,'Incomplete HDR decoded colour evidence');}
-}
-
 /** Opening evidence only. Normal later low-fps variation stays on the same output grid. */
 export function hdrObservedHighCfr(probe:any){
- return !!hdrNormalizationPlan(probe)?.temporalConversion&&observedProgressive60Cadence(probe.displayCadence);
+ return !!hdrNormalizationPlan(probe)?.highRateInput&&observedProgressive60Cadence(probe.displayCadence);
 }

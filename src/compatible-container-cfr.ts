@@ -44,7 +44,7 @@ function verifiedOrientedMov(probe:any,video=singleVideo(probe)):boolean {
 /** Header-only hint for URL binding and reservation, never sufficient for selection. */
 export function avcHighRateCandidate(probe:any):boolean {
  if(!String(probe?.format?.format_name).split(',').some(format=>format==='mp4'||format==='matroska'))return false;
- if(hdrNormalizationPlan(probe)?.temporalConversion)return true;
+ if(hdrNormalizationPlan(probe)?.highRateInput)return true;
  const video=singleVideo(probe),rate=headerFrameRate(video?.r_frame_rate),average=headerFrameRate(video?.avg_frame_rate);
  const oriented=verifiedOrientedMov(probe,video);
  const progressive=video?.field_order==='progressive'||(oriented||avcSdrPixelConversion(video))&&video?.codec_name==='hevc'&&!video.field_order&&probe.inputPictureStructure==='frame-sequence';

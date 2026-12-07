@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {PassThrough} from 'node:stream';
-import {createInterface} from 'node:readline';
+import {FfmpegLogLines} from './ffmpeg-log-lines.js';
 import {execute,ffmpeg} from './prepare-executor.js';
 import {jitEncoderCancellation} from './jit-cancellation.js';
 
@@ -60,11 +60,15 @@ export function startHdrPipeline(args:string[],log:(category:string,detail:unkno
  const colourCancel=jitEncoderCancellation(colour),nativeCancel=jitEncoderCancellation(child);let cancelled=false,colourFailure:Error|undefined;
  const cancel=()=>{if(cancelled)return;cancelled=true;colourCancel();nativeCancel();child.stdin?.destroy();};
  // Whole log lines from the two workers cannot interleave inside showinfo fields.
- for(const input of[colour.stderr,nativeStderr]){const lines=createInterface({input:input!});lines.on('line',line=>{if(line.length>65536){colourFailure=Error('HDR worker diagnostic line limit');cancel();return;}if(!merged.destroyed)merged.write(line+'\n');});}
+ for(const input of [colour.stderr,nativeStderr]){
+  const lines=new FfmpegLogLines((line,complete)=>{if(complete&&!merged.destroyed)merged.write(line+'\n');});
+  input!.on('data',(chunk:Buffer)=>lines.push(chunk));
+  input!.once('end',()=>lines.finish());
+ }
  Object.defineProperty(child,'stderr',{value:merged});
  const done=new Promise<void>((resolve,reject)=>{colour.once('error',e=>{colourFailure=e;nativeCancel();});colour.once('close',code=>{log('HDR_COLOUR_EXIT',{pid:colour.pid,code,cancelled});if(code!==0&&!cancelled){colourFailure??=Error('HDR colour worker failed: '+code);nativeCancel();}colourFailure?reject(colourFailure):resolve();});});void done.catch(()=>{});
  child.once('error',()=>colourCancel());child.once('close',()=>{colourCancel();child.stdin?.destroy();merged.end();});
  colour.stdout!.on('error',()=>cancel());child.stdin!.on('error',()=>colourCancel());colour.stdout!.pipe(child.stdin!);
  log('HDR_COLOUR_START',{pid:colour.pid,encoderPid:child.pid,tool:hdrColourTool(),args:plan.colour,nativeArgs:plan.native,transport:'bounded stream pipe, NUT raw SDR with source PTS',dynamicPeak:false,rpuApplied:false});
- return{child:child as ChildProcess,done,cancel};
+ return{child:child as ChildProcess,colourStderr:colour.stderr!,done,cancel};
 }
