@@ -1,9 +1,8 @@
 HDR runtime: Private bundles one FFmpeg 8.1.2 full; Public selects one external full build. No separate 7.1.1 colour path is needed. See packaging/HDR-INSTALL.md.
 
-> **v0.6.1-rc.5** 配布候補 — [変更内容と既知の制限](packaging/release-notes/0.6.1-rc.5.md)
-> 正式版 v0.6.0 — [HDRの導入](packaging/HDR-INSTALL.md)
+> **正式版 v0.6.1** — [変更内容と既知の制限](packaging/release-notes/0.6.1.md)
 
-v0.6.0の正式版です。[変更内容と既知の制限](packaging/release-notes/0.6.0.md)。
+
 
 v0.4.4：放送メタデータと番組時間軸によるシーンジャンプを統合。X9900R／DBR-T1010の確認範囲・境界制限は[リリースノート](packaging/release-notes/0.4.4.md)を参照。
 
@@ -13,7 +12,7 @@ v0.4.4：放送メタデータと番組時間軸によるシーンジャンプ�
 
 [Private／Public共通 v0.4.4の変更・確認範囲・既知制限](packaging/release-notes/0.4.4.md)。
 
-**v0.6.0**。限定2音声の条件は[複数音声](docs/MULTI-AUDIO.md)、未解決の音声終端・REGZAレコーダーの復帰不能事象は[既知の問題](docs/KNOWN-ISSUES.md)を確認してください。
+**v0.6.1**。限定2音声の条件は[複数音声](docs/MULTI-AUDIO.md)、未解決の音声終端・REGZAレコーダーの復帰不能事象は[既知の問題](docs/KNOWN-ISSUES.md)を確認してください。
 
 Windows PC上の録画・動画を家庭内LANへ配信する、**REGZAテレビ・レコーダー向けの互換性を重視したDLNAサーバー**です。VLC向けにはDirect Playも提供します。本ソフトウェアは独立したオープンソースプロジェクトであり、REGZAのメーカーによる公式製品・公式ソフトウェアではありません。**サーバー自体に録画・チューナー制御機能はありません。** 適法に利用できる平文メディアを扱い、DRM・DTCP-IP・放送の暗号化を解除する機能は提供しません。
 
@@ -25,7 +24,7 @@ Windows PC上の録画・動画を家庭内LANへ配信する、**REGZAテレビ
 - 対応するREGZAテレビ・レコーダーには必要に応じて互換性を重視したJIT変換を行い、VLCには可能な範囲で元ファイルをそのまま配信します。変換は最大2本同時。対応可否は実際のcodec・機器で変わります。
 - 新規導入では全対応メディアを30分ごとに差分更新。手動再スキャンは待ち時間なく開始できます。既存の保存済み間隔は保持します。詳しくは[メディアスキャン](docs/MEDIA-SCAN.md)。TSのPCR索引は空き時間に準備します。
 - 配布対象はWindows 10／11 **x64**。今回の導入試験はWindows 11で、Windows 10のクリーンVM試験は未実施です。
-- Node.jsは同梱済み。Git・npm・TypeScriptの導入は不要です。**FFmpegとffprobeは別途必要**です。CPUで変換し、NVIDIA GPUは不要です。
+- Node.jsは同梱済み。Git・npm・TypeScriptの導入は不要です。**FFmpegとffprobeは別途必要**です。SDRの変換にはCPUを使用します。HDRは対応するGPUドライバーとVulkanが必要です。
 
 ## 初回再生まで
 

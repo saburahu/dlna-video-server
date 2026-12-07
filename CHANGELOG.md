@@ -1,3 +1,28 @@
+# v0.6.1
+
+## v0.6.0からの主な変更
+
+- HDR→SDR変換は、起動時に確認した機能に応じて、Vulkan Videoからlibplaceboへ直接渡す1プロセス経路、またはAMFによるHEVC復号・P010先行縮小を選択します。既存の対象素材では1080p59.94出力とlibx264を維持します。従来経路も互換用に利用できます。
+- HDRの入力色監査では、分割・混在したFFmpeg診断ログと、確認できた色信号の異常を区別します。AVC出力がBT.709 Limitedであることは、配信TS内のSPSから確認します。
+- 明示的なBT.709 SDRの10bit 4:2:0と、対象のFull Range高fps入力に対応しました。Full RangeはLimitedに変換し、条件を満たす場合は59.94pで出力します。
+- 単一映像トラックのMOV／MP4でTimeSeek準備時の重複プローブを削減しました。映像・音声の時刻とSeekの契約を引き継ぎます。
+- MPEG Program Streamは実体コンテナに基づいて判定します。HDRの診断にはホストの準備状態を表示します。
+
+## 動作環境と導入
+
+- Windows 10／11 x64。配布ZIPにはNode.jsが含まれます。Public版ではFFmpegとffprobeの8.1.2 full buildを別途用意し、Setupでbinフォルダを指定してください。
+- HDR変換には対応するGPUドライバーとVulkanが必要です。HDRの高速化経路は起動時の実行能力で選択します。
+- ZIPをすべて展開してから `Setup.cmd` を実行してください。既存環境から更新する際は、設定・データをバックアップし、サーバーを停止してから、同じ版の配布手順に従って更新してください。詳しくは [初回導入](https://github.com/saburahu/dlna-video-server/blob/v0.6.1/docs/SETUP.md)、[更新と復旧](https://github.com/saburahu/dlna-video-server/blob/v0.6.1/docs/UPDATE.md)、[HDR環境](https://github.com/saburahu/dlna-video-server/blob/v0.6.1/packaging/HDR-INSTALL.md) を参照してください。
+
+## 確認範囲と既知の制限
+
+- 代表的な4K HLG撮影素材の約15分の全編を、Vulkan直接経路とAMF経路の両方で59.94p出力し、テレビで完走を確認しました。受信機や素材の組み合わせによって挙動は異なります。
+- HDR性能は入力、GPUドライバー、ホスト、並行負荷に依存します。従来の2プロセス経路では長尺PQで供給不足が観測されています。
+- 高fpsでのまれな途中停止、一部受信機での再生終了後の表示、極短尺動画の表示、高fps出力のDLNAプロファイル規範適合性については、従来の制限を引き継ぎます。前版で一度記録されたPublic版TimeSeekの単発エラーは原因未確定です。
+- 全ファイルの再生互換性は確認していません。字幕、音声、時刻情報などの入力条件については [既知の問題](https://github.com/saburahu/dlna-video-server/blob/v0.6.1/docs/KNOWN-ISSUES.md) を参照してください。
+
+Windows用の配布物はAssetsの `DLNA-Video-Server-Public` ZIPです。SHA-256は同梱のチェックサムアセットで照合できます。
+
 # v0.6.1-rc.5
 
 - FFmpegの診断ログが分割・混在した場合に、HDRの入力色の異常と区別します。起動確認と時間制限付きの再確認を行い、真正な色信号違反を引き続き検出します。
