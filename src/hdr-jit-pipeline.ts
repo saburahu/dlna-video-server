@@ -19,7 +19,7 @@ export function hdrAmfArguments(base:readonly string[]){
   args[vf].replace('upscaler=lanczos:downscaler=lanczos','upscaler=bilinear:downscaler=bilinear');
  // AMF owns the resize device. libplacebo initializes Vulkan for its own filter.
  args.splice(input,0,'-hwaccel','amf','-hwaccel_output_format','amf');
- return args;
+ return args.includes('-nostats')?args:['-nostats',...args];
 }
 
 /** NUT carries raw SDR pixels AND their original 90kHz presentation timestamps.
@@ -38,7 +38,7 @@ export function hdrPipelineArguments(base:string[]){
  // NUT rawvideo does not carry every AVFrame colour field. Reattach only the
  // already-converted SDR facts; this is not a second colour/pixel conversion.
  const n=native.indexOf('-vf');native[n+1]='setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709,setsar=1,setfield=prog';for(let i=0;i<native.length-1;i++)if(native[i]==='-map'&&/^0:(?:a:0|\d+)$/.test(native[i+1]))native[i+1]=native[i+1].replace(/^0:/,'1:');
- assert(native.some((s,i)=>native[i-1]==='-map'&&/^1:(?:a:0|\d+)$/.test(s)));assert(!native.some(s=>s.includes('libplacebo=')));return{colour,native};
+ assert(native.some((s,i)=>native[i-1]==='-map'&&/^1:(?:a:0|\d+)$/.test(s)));assert(!native.some(s=>s.includes('libplacebo=')));return{colour,native:native.includes('-nostats')?native:['-nostats',...native]};
 }
 
 export function startHdrPipeline(args:string[],log:(category:string,detail:unknown)=>void){

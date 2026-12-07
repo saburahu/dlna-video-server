@@ -1,6 +1,6 @@
 HDR runtime: Private bundles one FFmpeg 8.1.2 full; Public selects one external full build. No separate 7.1.1 colour path is needed. See packaging/HDR-INSTALL.md.
 
-> **v0.6.1-rc.1** 配布候補 — [変更内容と既知の制限](packaging/release-notes/0.6.1-rc.1.md)
+> **v0.6.1-rc.2** 配布候補 — [変更内容と既知の制限](packaging/release-notes/0.6.1-rc.2.md)
 > 正式版 v0.6.0 — [HDRの導入](packaging/HDR-INSTALL.md)
 
 v0.6.0の正式版です。[変更内容と既知の制限](packaging/release-notes/0.6.0.md)。

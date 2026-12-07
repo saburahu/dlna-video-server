@@ -81,7 +81,10 @@ export class HdrDecodedAudit {
  frames=0;colourFrames=0;
  private colour:Record<string,string>={};
  constructor(readonly plan:HdrNormalizationPlan,readonly amf=false){}
- push(line:string){for(const record of line.split(/(?=\bn:\s*\d+\s+pts:)/)){const m=/^n:\s*\d+\s+pts:.*?\bfmt:(\S+).*?\bs:(\d+)x(\d+)/.exec(record);if(m){assert.equal(m[1],this.amf?'p010le':'yuv420p10le','HDR decoded pixel format changed');assert.equal(+m[2],this.amf?this.plan.fitWidth:this.plan.input.width);assert.equal(+m[3],this.amf?this.plan.fitHeight:this.plan.input.height);this.frames++;}}
+ push(line:string){
+  // FFmpeg may insert its CR-terminated status write inside an av_log field.
+  line=line.replace(/frame=\s*\d+\s+fps=\s*[\d.]+\s+q=\s*-?[\d.]+[^\r\n]*\r/g,'');
+  for(const record of line.split(/(?=\bn:\s*\d+\s+pts:)/)){const m=/^n:\s*\d+\s+pts:.*?\bfmt:(\S+).*?\bs:(\d+)x(\d+)/.exec(record);if(m){assert.equal(m[1],this.amf?'p010le':'yuv420p10le','HDR decoded pixel format changed');assert.equal(+m[2],this.amf?this.plan.fitWidth:this.plan.input.width);assert.equal(+m[3],this.amf?this.plan.fitHeight:this.plan.input.height);this.frames++;}}
   // FFmpeg audio/video log writes can interleave inside a colour record.
   // Assemble all four fields before checking; incomplete records still fail EOF.
   const clean=line.replace(/n:\d+ pts:.*?plane_checksums:\s*\[[^\]]*\]/g,'').replace(/plane_checksums:\s*\[[^\]]*\]/g,'').replace(/checksum:[0-9A-F]+/gi,'');

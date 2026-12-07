@@ -7,7 +7,7 @@ test('v2 colour policy is fixed, static and separate from SDR recipes',()=>{cons
 test('raw SDR NUT preserves selected PTS and native original-audio clock without a frame-number reset',()=>{const p=hdrNormalizationPlan(probe)!,args=jitArguments('source.mov',2989,10,undefined,undefined,undefined,{receiverCfr:COMMON_AVC_CFR,hdrNormalization:p}),job=hdrPipelineArguments(args),vf=job.colour[job.colour.indexOf('-vf')+1];assert(vf.indexOf('showinfo')<vf.indexOf('fps='));assert(vf.indexOf('fps=')<vf.indexOf('libplacebo'));assert(!vf.includes('setpts='));assert.equal(job.colour[job.colour.indexOf('-f')+1],'nut');assert.equal(job.colour[job.colour.indexOf('-enc_time_base:v')+1],'1/90000');assert(job.colour.includes('-an'));assert(job.native.includes('pipe:0')&&job.native.includes('source.mov')&&job.native.includes('1:a:0'));assert(job.native[job.native.indexOf('-vf')+1].startsWith('setparams='));for(const k of['-af','-c:a','-ar','-b:a','-x264-params','-muxrate','-output_ts_offset'])assert.equal(job.native[job.native.indexOf(k)+1],args[args.indexOf(k)+1]);assert.throws(()=>hdrPipelineArguments(jitArguments('source.mov',2989,10)),/assert|false|libplacebo/i);});
 test('seek uses the same demux anchor for both workers and retains explicit source/audio trim gates',()=>{const p=hdrNormalizationPlan(probe)!,seek:any={decodeFromStart:false,anchor:{pts:900000,lastRetainedTimestamp:897000},firstVideoTicks:903903,audioTrimTicks:903900},args=jitArguments('source.mov',2989,20,seek,undefined,undefined,{receiverCfr:COMMON_AVC_CFR,hdrNormalization:p}),j=hdrPipelineArguments(args);assert.equal(j.colour[j.colour.indexOf('-ss')+1],j.native[j.native.indexOf('-ss')+1]);assert(j.colour[j.colour.indexOf('-vf')+1].includes('903903'));assert(j.native[j.native.indexOf('-af')+1].includes('atrim=start='));assert(j.colour.includes('-copyts')&&j.native.includes('-copyts'));});
 
-test('unified colour worker uses automatic hardware decode with lossless planar 10-bit normalization before audit',()=>{const p=hdrNormalizationPlan(probe)!,args=jitArguments('source.mov',2989,10,undefined,undefined,undefined,{receiverCfr:COMMON_AVC_CFR,hdrNormalization:p}),job=hdrPipelineArguments(args);assert.equal(job.colour[job.colour.indexOf('-hwaccel')+1],'auto');assert(job.colour.indexOf('-hwaccel')<job.colour.indexOf('-i'));assert.equal(job.colour[job.colour.indexOf('-vf')+1],'format=yuv420p10le,'+args[args.indexOf('-vf')+1]);assert(!job.native.includes('-hwaccel'));for(const k of ['-af','-x264-params','-b:v','-maxrate','-bufsize','-muxrate','-enc_time_base:v'])assert.equal(job.native[job.native.indexOf(k)+1],args[args.indexOf(k)+1]);});
+test('unified colour worker uses automatic hardware decode with lossless planar 10-bit normalization before audit',()=>{const p=hdrNormalizationPlan(probe)!,args=jitArguments('source.mov',2989,10,undefined,undefined,undefined,{receiverCfr:COMMON_AVC_CFR,hdrNormalization:p}),job=hdrPipelineArguments(args);assert.equal(job.colour[job.colour.indexOf('-hwaccel')+1],'auto');assert(job.colour.indexOf('-hwaccel')<job.colour.indexOf('-i'));assert.equal(job.colour[job.colour.indexOf('-vf')+1],'format=yuv420p10le,'+args[args.indexOf('-vf')+1]);assert(!job.native.includes('-hwaccel'));assert(job.colour.includes('-nostats')&&job.native.includes('-nostats'));for(const k of ['-af','-x264-params','-b:v','-maxrate','-bufsize','-muxrate','-enc_time_base:v'])assert.equal(job.native[job.native.indexOf(k)+1],args[args.indexOf(k)+1]);});
 
 test('AMF is limited to host-verified unrotated 4K high-rate HDR on the existing 59.94p grid',()=>{
  const high=structuredClone(probe);
@@ -44,7 +44,9 @@ test('AMF keeps the existing seek, AVC, AAC and TS clocks with a single video/au
  assert(!result.includes('pipe:0'));
  assert(!result.includes('-filter_hw_device'));
  const originalFilter=base[base.indexOf('-vf')+1];
- const conventional=result.flatMap((arg,j)=>j===result.indexOf('-hwaccel')||
+ assert.equal(result.filter(x=>x==='-nostats').length,1);
+ assert.equal(hdrAmfArguments(['-nostats',...base]).filter(x=>x==='-nostats').length,1);
+ const conventional=result.flatMap((arg,j)=>arg==='-nostats'||j===result.indexOf('-hwaccel')||
   j===result.indexOf('-hwaccel')+1||j===result.indexOf('-hwaccel_output_format')||
   j===result.indexOf('-hwaccel_output_format')+1?[]:[j===i?originalFilter:arg]);
  assert.deepEqual(conventional,base);
@@ -54,4 +56,32 @@ test('AMF keeps the existing seek, AVC, AAC and TS clocks with a single video/au
  audit.finish();
  const wrong=new HdrDecodedAudit(p,true);
  assert.throws(()=>wrong.push('color_range:tv color_space:bt2020nc color_primaries:bt2020 color_trc:arib-std-b67'));
+});
+
+test('HDR audit recovers the observed FFmpeg status write inside colour-range output',()=>{
+ const plan=hdrNormalizationPlan(probe)!;
+ const frame='[Parsed_showinfo_4 @ 00000000] n: 6423 pts: 6423 fmt:p010le s:1920x1080';
+ const prefix='[Parsed_showinfo_4 @ 00000000] ';
+ const status='frame= 6428 fps= 59 q=29.0 size=  157054KiB time=00:01:46.68 bitrate=12059.1kbits/s speed=0.98x elapsed=0:01:48.89    \r';
+ const rest=prefix+' color_space:bt2020nc color_primaries:bt2020 color_trc:arib-std-b67\r';
+ const audit=new HdrDecodedAudit(plan,true);
+ audit.push(frame);
+ audit.push(prefix+'color_range:tv'+status+rest);
+ audit.finish();
+
+ const split=new HdrDecodedAudit(plan,true);
+ split.push(frame);
+ split.push(prefix+'color_range:tv'+status);
+ split.push(rest);
+ split.finish();
+
+ for(const range of ['pc','tvframe']){
+  const invalid=new HdrDecodedAudit(plan,true);
+  invalid.push(frame);
+  assert.throws(()=>invalid.push(prefix+'color_range:'+range+' '+rest),/HDR decoded colour changed/);
+ }
+ const incomplete=new HdrDecodedAudit(plan,true);
+ incomplete.push(frame);
+ incomplete.push(prefix+'color_range:tv'+status);
+ assert.throws(()=>incomplete.finish(),/Incomplete HDR decoded colour evidence/);
 });
