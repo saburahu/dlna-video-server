@@ -10,6 +10,18 @@ export const hdrColourTool=()=>process.env.PT3_HDR_FFMPEG||ffmpeg();
 const checks=new Map<string,Promise<void>>();
 export function requireHdrColourTool(){const tool=hdrColourTool();let p=checks.get(tool);if(!p){p=execute(tool,['-hide_banner','-filters'],{windowsHide:true,timeout:5000,maxBuffer:1024*1024}).then(r=>{assert.match(r.stdout,/\blibplacebo\b/,'HDR v2-A requires a libplacebo/Vulkan colour worker (PT3_HDR_FFMPEG); no v1 fallback');});checks.set(tool,p);p.catch(()=>checks.delete(tool));}return p;}
 
+export const HDR_AMF_RECIPE='amf-hlg-pq-p010-bilinear-v1';
+
+export function hdrAmfArguments(base:readonly string[]){
+ const args=[...base],input=args.indexOf('-copyts'),vf=args.indexOf('-vf')+1;
+ assert(input>=0&&vf>input&&args[vf].includes('libplacebo=w=1920:h=1080:'));
+ args[vf]='vpp_amf=w=1920:h=1080:format=p010le,hwdownload,format=p010le,'+
+  args[vf].replace('upscaler=lanczos:downscaler=lanczos','upscaler=bilinear:downscaler=bilinear');
+ // AMF owns the resize device. libplacebo initializes Vulkan for its own filter.
+ args.splice(input,0,'-hwaccel','amf','-hwaccel_output_format','amf');
+ return args;
+}
+
 /** NUT carries raw SDR pixels AND their original 90kHz presentation timestamps.
  * No rawvideo frame-number clock, intermediate movie, audio copy, or PTS reset.
  * The native worker separately demuxes original audio with identical seek options.

@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import {createServer, Server} from 'node:http';
 import {fork, execFile} from 'node:child_process';
 import {once} from 'node:events';
+import {DatabaseSync} from 'node:sqlite';
 import {registerHooks} from 'node:module';
 import {randomUUID, createHash} from 'node:crypto';
 import path from 'node:path';
@@ -19,6 +20,16 @@ const read=async(file)=>JSON.parse(await fs.readFile(file,'utf8'));
 const save=(file,value)=>fs.writeFile(file,JSON.stringify(value,null,2));
 const userAgent='UPnP/1.0 DLNADOC/1.50 Intel_SDK_for_UPnP_devices/1.2';
 
+function catalogEntry(state){
+ const db=new DatabaseSync(path.join(state,'experimental-catalog','media-index.sqlite'),{readOnly:true});
+ try{
+  const rows=db.prepare("SELECT id, probe_status, metadata FROM media WHERE availability='available'").all();
+  assert.equal(rows.length,1);
+  assert(rows[0].probe_status==='ready'&&rows[0].metadata,'Expected probed catalog metadata');
+  return {id:rows[0].id,metadataHash:createHash('sha256').update(rows[0].metadata).digest('hex')};
+ }finally{db.close();}
+}
+
 async function worker(scopeFile){
  const scope=await read(scopeFile);
  assert(process.send&&scope.state===await fs.realpath(process.cwd())&&path.dirname(scopeFile)===scope.state);
@@ -26,7 +37,7 @@ async function worker(scopeFile){
   PT3_EXPERIMENTAL_CATALOG_DIR:path.join(scope.state,'experimental-catalog'),PT3_BIND_LOOPBACK:'1',PT3_DISABLE_SSDP:'1'}))assert.equal(process.env[key],value);
  const address=new URL(scope.locator);
  assert(address.protocol==='http:'&&address.hostname==='127.0.0.1');
- await fs.writeFile(path.join(scope.state,'owner.json'),JSON.stringify({pid:process.pid,token:scope.token}),{flag:'wx'});
+ await fs.writeFile(path.join(scope.state,scope.ownerFile??'owner.json'),JSON.stringify({pid:process.pid,token:scope.token}),{flag:'wx'});
  const src=name=>pathToFileURL(path.join(scope.build,name)).href;
  const library=src('library-discovery.js'), clients=src('client-family-discovery.js');
  const file=JSON.stringify(scope.source);
@@ -118,16 +129,18 @@ async function captureJp(response,mediaSeconds,file){
  return {sha256:sha.digest('hex'),elapsed,ended,firstByteMs:firstByte};
 }
 
-async function verify(test,suite,build,ffmpeg,ffprobe,defaults,seconds){
+async function verify(test,suite,build,ffmpeg,ffprobe,defaults,seconds,restart){
  const source=path.resolve(test.path);
  const before=await fs.lstat(source);
  assert(before.isFile());
- const state=await fs.mkdtemp(path.join(suite,'run-'));
+ const state=restart?.state??await fs.mkdtemp(path.join(suite,'run-'));
  const config=path.join(state,'experimental-catalog');
- await fs.mkdir(config);
- await fs.mkdir(path.join(state,'logs'));
- for(const name of ['jit.json','library.json','automatic.json'])await fs.copyFile(path.join(defaults,name),path.join(config,name));
- if(test.cache){
+ if(!restart){
+  await fs.mkdir(config);
+  await fs.mkdir(path.join(state,'logs'));
+  for(const name of ['jit.json','library.json','automatic.json'])await fs.copyFile(path.join(defaults,name),path.join(config,name));
+ }
+ if(test.cache&&!restart){
   assert(test.cache.size===before.size&&test.cache.mtimeMs===before.mtimeMs,'Cached input fingerprint differs');
   const {openMediaIndex}=await import(pathToFileURL(path.join(build,'media-catalog-index.js')).href);
   const index=await openMediaIndex(config);
@@ -141,23 +154,27 @@ async function verify(test,suite,build,ffmpeg,ffprobe,defaults,seconds){
    index.enable(true);
   }finally{index.close();}
  }
- await save(path.join(state,'settings.json'),{port:0,interfaceAddress:'127.0.0.1',folders:[path.dirname(source)],profile:'regza-zp2-buffered',friendlyName:'Offline library audit',udn:'uuid:'+randomUUID()});
+ if(!restart)await save(path.join(state,'settings.json'),{port:0,interfaceAddress:'127.0.0.1',folders:[path.dirname(source)],profile:'regza-zp2-buffered',friendlyName:'Offline library audit',udn:'uuid:'+randomUUID()});
  const fixture=receiver();
  fixture.listen(0,'127.0.0.1');
  await once(fixture,'listening');
- const scope={source,state,build,token:randomUUID(),locator:'http://127.0.0.1:'+fixture.address().port+'/description.xml'};
- const manifest=path.join(state,'scope.json');
+ const scope={source,state,build,token:randomUUID(),ownerFile:restart?'owner-restart.json':'owner.json',locator:'http://127.0.0.1:'+fixture.address().port+'/description.xml'};
+ const manifest=path.join(state,restart?'scope-restart.json':'scope.json');
  await save(manifest,scope);
  const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^PT3_|^NODE_OPTIONS$/i.test(key)));
  Object.assign(env,{PT3_BIND_LOOPBACK:'1',PT3_DISABLE_SSDP:'1',PT3_DATA_DIR:state,PT3_LOG_DIR:path.join(state,'logs'),
   PT3_SHADOW_DIR:path.join(state,'playback-shadow'),PT3_EXPERIMENTAL_CATALOG_DIR:config,PT3_FFMPEG:ffmpeg,PT3_FFPROBE:ffprobe,PT3_HDR_FFMPEG:ffmpeg});
- const log=await fs.open(path.join(state,'process.log'),'wx');
+ if(test.hdrRuntime!==undefined){
+  assert(test.hdrRuntime?.unified===true&&typeof test.hdrRuntime.ready==='boolean','Invalid isolated host readiness record');
+  env.PT3_HDR_RUNTIME_DIAGNOSTIC=JSON.stringify(test.hdrRuntime);
+ }
+ const log=await fs.open(path.join(state,restart?'process-restart.log':'process.log'),'wx');
  const child=fork(tool,['--worker',manifest],{cwd:state,env,execArgv:[],windowsHide:true,stdio:['ignore',log.fd,log.fd,'ipc']});
  const exited=once(child,'exit');
  let verified=false;
  try{
   const [ready]=await once(child,'message',{signal:timeout(20000)});
-  const owner=await read(path.join(state,'owner.json'));
+  const owner=await read(path.join(state,scope.ownerFile));
   verified=owner.pid===child.pid&&owner.token===scope.token;
   assert(verified&&ready.pid===child.pid&&ready.token===scope.token&&ready.port>=1024&&ready.port!==19190);
   const origin='http://127.0.0.1:'+ready.port;
@@ -168,9 +185,16 @@ async function verify(test,suite,build,ffmpeg,ffprobe,defaults,seconds){
   do{
    didl=await browse(origin);
    url=/<res [^>]*>(http[^<]+)<\/res>/.exec(didl)?.[1];
+   if(test.expectNoResource&&/<item\b/.test(didl))break;
    if(!url)await sleep(125);
   }while(!url&&Date.now()<browseDeadline);
-  await fs.writeFile(path.join(state,'browse.xml'),didl);
+  await fs.writeFile(path.join(state,restart?'browse-restart.xml':'browse.xml'),didl);
+  const objectId=/<item\b[^>]*\bid="([^"]+)"/.exec(didl)?.[1];
+  if(restart)assert.equal(objectId,restart.objectId,'Restart changed the catalog object ID');
+  if(test.expectNoResource){
+   assert(test.hdrRuntime?.ready===false&&/<item\b/.test(didl)&&!url,'Expected catalogued item without media resource');
+   return {state,passed:true,noResource:true,objectId};
+  }
   assert(url&&new URL(url).origin===origin&&new URL(url).pathname.startsWith('/library/jit/'),'DMP Browse has no isolated JIT resource');
   const npt=test.seek;
   const headers={'User-Agent':userAgent,'transfermode.dlna.org':'Streaming',...(npt===undefined?{}:{'TimeSeekRange.dlna.org':`npt=${npt}-`})};
@@ -179,7 +203,7 @@ async function verify(test,suite,build,ffmpeg,ffprobe,defaults,seconds){
   assert.equal(head.status,200,'DMP HEAD');
   const began=performance.now();
   const full=test.full===true;
-  const budget=full?Math.ceil(Number(input.format.duration)*1600+120000):35000;
+  const budget=full?Math.ceil((Number(input.format.duration)-(npt??0))*1600+120000):35000;
   assert(Number.isFinite(budget)&&budget<=3600000,'Invalid full HTTP verification time budget');
   const get=await fetch(url,{headers,signal:timeout(budget)});
   const headerMs=performance.now()-began;
@@ -206,7 +230,7 @@ async function verify(test,suite,build,ffmpeg,ffprobe,defaults,seconds){
   }
   const after=await fs.stat(source);
   assert(before.size===after.size&&before.mtimeMs===after.mtimeMs,'Media changed during verification');
-  return {state,passed:true,headerMs,firstByteMs:body.firstByteMs,mediaSeconds:body.elapsed,ended:body.ended,
+  return {state,passed:true,...(restart?{objectId,sameCatalogAfterRestart:true}:{}),headerMs,firstByteMs:body.firstByteMs,mediaSeconds:body.elapsed,ended:body.ended,
    videoRate:video.r_frame_rate,sha256:body.sha256,decoded:counts};
  }catch(error){
   const reasons=new Set();
@@ -251,8 +275,22 @@ if(process.argv[2]==='--worker'){
  const results=[];
  for(const test of cases){
   assert(typeof test.path==='string'&&path.isAbsolute(test.path));
-  const result=await verify(test,suite,build,path.join(runtime,'ffmpeg'+suffix),path.join(runtime,'ffprobe'+suffix),
-   path.join(project,'packaging','defaults'),seconds);
+  const args=[suite,build,path.join(runtime,'ffmpeg'+suffix),path.join(runtime,'ffprobe'+suffix),path.join(project,'packaging','defaults'),seconds];
+  let result;
+  if(test.hdrRecovery===true){
+   assert(test.cache,'HDR recovery requires previously captured catalog metadata');
+   const blocked=await verify({...test,expectNoResource:true,hdrRuntime:{unified:true,ready:false}},...args);
+   if(blocked.passed&&blocked.objectId){
+    const previous=catalogEntry(blocked.state);
+    result=await verify({...test,expectNoResource:false,hdrRuntime:{unified:true,ready:true}},...args,blocked);
+    if(result.passed){
+     assert.deepEqual(catalogEntry(blocked.state),previous,'Restart changed the catalog row or cached metadata');
+     result.cachedMetadataPreserved=true;
+    }
+   }else {
+    result={...blocked,passed:false,error:blocked.error??'Missing catalog object before recovery'};
+   }
+  }else result=await verify(test,...args);
   results.push({...test,...result});
   console.log(results.length,path.basename(test.path),result.passed?'PASS':result.error);
   await save(path.join(suite,'result.json'),results);

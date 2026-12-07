@@ -122,7 +122,7 @@ export class MediaIndex {
     OR (probe_status='ready' AND json_valid(metadata) AND EXISTS(
       SELECT 1 FROM json_each(metadata,'$.streams') s WHERE json_extract(s.value,'$.codec_name')='hevc' AND (
        (json_extract(s.value,'$.pix_fmt')='yuv422p10le' AND json_extract(s.value,'$.color_transfer')='bt709' AND json_extract(metadata,'$.inputPictureStructure') IS NULL AND coalesce(json_extract(metadata,'$.inputPictureStructureEvidence.version'),0)<2)
-       OR (json_extract(s.value,'$.color_transfer')='arib-std-b67' AND EXISTS(
+       OR (json_extract(s.value,'$.color_transfer') IN ('arib-std-b67','smpte2084') AND EXISTS(
          SELECT 1 FROM json_each(metadata,'$.streams') a WHERE json_extract(a.value,'$.codec_name')='aac' AND json_extract(a.value,'$.profile') IS NULL AND json_extract(a.value,'$.aacLcConfig') IS NULL
        ))
       )
@@ -142,7 +142,7 @@ export class MediaIndex {
      AND (EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s, json_each(s.value,'$.side_data_list') d
       WHERE json_extract(s.value,'$.codec_type')='video' AND json_extract(d.value,'$.side_data_type')='Display Matrix')
      OR EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s
-      WHERE json_extract(s.value,'$.codec_type')='video' AND json_extract(s.value,'$.color_transfer')='arib-std-b67'))
+      WHERE json_extract(s.value,'$.codec_type')='video' AND json_extract(s.value,'$.color_transfer') IN ('arib-std-b67','smpte2084')))
      OR needs_hdr_aac_config(metadata)
     ELSE 0 END`);
  }

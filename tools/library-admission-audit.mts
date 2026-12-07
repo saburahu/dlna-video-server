@@ -12,15 +12,17 @@ import {inspectJitMetadata} from '../src/experimental-jit.ts';
 import {compactCatalogProbe} from '../src/catalog-background.ts';
 import {needsCadenceRefresh, observeOpeningCadence} from '../src/display-cadence.ts';
 import {avcHighRateEligible, commonAvcCadence} from '../src/compatible-container-cfr.ts';
-import {hdrNormalizationPlan} from '../src/hdr-normalization.ts';
+import {HDR_HOST_UNAVAILABLE,hdrHostCapability,hdrNormalizationPlan,selectHdrAmf} from '../src/hdr-normalization.ts';
+import {receiverAvcFrameRate} from '../src/receiver-avc-frame-rate.ts';
+import {isMpeg2JitTarget} from '../src/mpeg2-jit-target.ts';
 
 const {values}=parseArgs({options:{
  snapshot:{type:'string'}, out:{type:'string'}, receiver:{type:'string'},
- previous:{type:'string'}, refresh:{type:'boolean'}, inventory:{type:'boolean'},
+ previous:{type:'string'}, 'host-status':{type:'string'}, refresh:{type:'boolean'}, inventory:{type:'boolean'},
  'http-results':{type:'string',multiple:true},
 }});
 assert(values.snapshot&&values.out&&values.receiver,
- 'Usage: node --import tsx tools/library-admission-audit.mts --snapshot COPY --out NEW_DIRECTORY --receiver RECEIVER_JSON [--previous RESULT] [--refresh] [--inventory]');
+ 'Usage: node --import tsx tools/library-admission-audit.mts --snapshot COPY --out NEW_DIRECTORY --receiver RECEIVER_JSON [--previous RESULT] [--host-status STATUS_JSON] [--refresh] [--inventory]');
 const read=async(file:string)=>JSON.parse(await readFile(file,'utf8'));
 const snapshot=await realpath(values.snapshot);
 const out=path.resolve(values.out);
@@ -33,6 +35,11 @@ const receiver=await read(values.receiver);
 const selected=automaticClientSelection(receiver.endpoints,requestFamilyFeatures(receiver.headers,receiver.browseXml??''),raw);
 assert(selected.profile&&selected.trial&&selected.endpoint,'Snapshot does not establish the selected receiver route');
 const cap=selected.endpoint.capability;
+const avc=!isMpeg2JitTarget(selected.profile);
+const hostReport=values['host-status']?await read(values['host-status']):undefined;
+const host=hostReport?hdrHostCapability(JSON.stringify(hostReport.hdrRuntime)):undefined;
+assert(!values['host-status']||host,'Expected a portable status snapshot with a valid hdrRuntime result');
+const high=receiverAvcFrameRate(raw.avcFrameRates,cap,selected.profile.id,true).enabled;
 const policy={...raw,targetProfile:selected.profile.id,clientTrials:[selected.trial],capabilities:[cap]};
 const roots=(await read(path.join(snapshot,'settings.json'))).folders.map(canonicalPathKey);
 const rootsSet=new Set(roots);
@@ -77,11 +84,16 @@ try{
    }
   }
   const hdr=hdrNormalizationPlan(probe);
-  const fixed=commonAvcCadence(probe,true,true);
+  const fixed=commonAvcCadence(probe,avc,high);
   const cadenceBlocked=!!candidate&&!!hdr&&!fixed&&probe?.displayCadence?.version===1&&!probe.displayCadence.failure;
   if(cadenceBlocked)reasons.push('runtime-hdr-cadence-unavailable');
-  const route=candidate&&!cadenceBlocked?(hdr?'HLG/':'')+(fixed&&avcHighRateEligible(probe)?'AVC 59.94p':fixed?'AVC 29.97p':'AVC retained PTS'):'blocked';
+  const hostBlocked=!!candidate&&!!hdr&&host?.ready===false;
+  if(hostBlocked)reasons.push(HDR_HOST_UNAVAILABLE);
+  const outputRate=fixed&&high&&avcHighRateEligible(probe)?'60000/1001':undefined;
+  const route=candidate&&!cadenceBlocked&&!hostBlocked?(!avc?'MPEG-2 JIT':
+    (hdr?(hdr.input.transfer==='smpte2084'?'PQ/':'HLG/'):'')+(outputRate?'AVC 59.94p':fixed?'AVC 29.97p':'AVC retained PTS')):'blocked';
   const v=probe?.streams?.find((s:any)=>s.codec_type==='video');
+  const hdrExecution=hdr&&route!=='blocked'&&avc?(selectHdrAmf(host,hdr,outputRate)?'amf':'vulkan'):undefined;
   const a=probe?.streams?.filter((s:any)=>s.codec_type==='audio')??[];
   const classification=JSON.stringify([route,r.container,v?.codec_name,v?.profile,v?.pix_fmt,v?.field_order,v?.color_transfer,v?.color_range,
    v?.color_space,v?.side_data_list?.some((s:any)=>s.side_data_type==='Display Matrix')??false,a.map((s:any)=>[s.codec_name,s.channels,s.sample_rate,s.audioGapPadding??false])]);
@@ -89,7 +101,7 @@ try{
   if(group)group.count++;
   else if(route!=='blocked')groups.set(classification,{count:1,path:file,withAudio:a.length>0,cache:{size:fingerprint.size,mtimeMs:fingerprint.mtimeMs,metadata:probe}});
   rows.push({id:String(r.id),path:file,root:r.root,size:fingerprint.size,mtimeMs:fingerprint.mtimeMs,classification,route,cachedCandidate:!!cached,
-    snapshotProbeStatus:r.probe_status,effectiveProbeStatus,reasons,refreshError,probeError:r.probe_error??undefined});
+    snapshotProbeStatus:r.probe_status,effectiveProbeStatus,inputCandidate:!!candidate,needsHdr:!!hdr,hdrExecution,hostBlocked,reasons,refreshError,probeError:r.probe_error??undefined});
  }
 
  for(const r of await read(path.join(snapshot,'programs.json'))){
@@ -146,11 +158,11 @@ for(const file of values['http-results']??[]){
  }
 }
 const observed=rows.map(row=>({...row,runtime:attempts.get(identity(row.path))}));
-const result={total:rows.length,candidates:rows.filter(r=>r.route!=='blocked').length,regressions,delta,inventory,rows:observed,
+const result={axes:{outputProfile:selected.profile.id,automaticEvidence:selected.evidence?.id,highRateEnabled:high,hdrHost:host?.ready===undefined?'unverified':host.ready?'ready':'unavailable'},hostBlocked:rows.filter(r=>r.hostBlocked).length,total:rows.length,candidates:rows.filter(r=>r.route!=='blocked').length,regressions,delta,inventory,rows:observed,
  runtimeFailures:observed.filter(row=>row.runtime&&!row.runtime.passed),
  missingFromSnapshot:previous?[...previous.values()].map(r=>r.path):[],
  representativeGroups:[...groups].map(([classification,v])=>({classification,...v})),
- cacheDifferences:rows.filter(r=>'cachedCandidate' in r&&(r.snapshotProbeStatus!==r.effectiveProbeStatus||r.cachedCandidate!==(r.route!=='blocked')))};
+ cacheDifferences:rows.filter(r=>'cachedCandidate' in r&&(r.snapshotProbeStatus!==r.effectiveProbeStatus||r.cachedCandidate!==r.inputCandidate))};
 await writeFile(path.join(out,'result.json'),JSON.stringify(result,null,2),{flag:'wx'});
 console.log(JSON.stringify({total:result.total,candidates:result.candidates,regressions:regressions.length,groups:groups.size,cacheDifferences:result.cacheDifferences.length}));
 if(regressions.length)process.exitCode=2;

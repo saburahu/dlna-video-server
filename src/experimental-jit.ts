@@ -5,7 +5,7 @@ import {jitPlaybackProbe} from './mov-audio-selection.js';
 import {inspectMovDisplayHeader} from './mov-display-header.js';
 import {audioCopyPlan,audioCopyRequest,AUDIO_COPY_PROFILE,AUDIO_COPY_PROTOCOL,type AudioCopyPlan} from './audio-copy-plan.js';
 import {createAudioCopyRuntime} from './audio-copy-runtime.js';
-import {needsHdrAacConfig,hdrNormalizationPlan} from './hdr-normalization.js';
+import {HDR_HOST_UNAVAILABLE,hdrHostCapability,needsHdrAacConfig,hdrNormalizationPlan} from './hdr-normalization.js';
 import {inputFacts,movInputIssue,movGeometryPlan} from './input-facts.js';
 import {JitHeadPreparation} from './jit-head-preparation.js';
 import {mpeg2ColorPlan} from './mpeg2-color-normalization.js';
@@ -105,7 +105,7 @@ export async function inspectJitMetadata(directory: string, fingerprint: Fingerp
     probe.inputPictureStructure=hevcFrameSequence(result.stderr);
     probe.inputPictureStructureEvidence={version:2,status:'stream-header',reference:'HEVC SPS field_seq_flag and progressive-source flags; no decode',scope:'coded picture structure; source scan remains unknown'};headerProbe=true;
   }
-  if(/\.mov$/i.test(fingerprint.path)&&probe.streams?.some((s:any)=>s.codec_type==='video'&&(s.color_transfer==='arib-std-b67'||s.side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix')))&&(probe.movDisplayHeader?.version!==1||probe.movDisplayHeader?.issue==='clean-aperture-unverified'||probe.streams.filter((s:any)=>s.codec_type==='audio').length>1&&!probe.movDisplayHeader?.audioFacts)){probe.movDisplayHeader=await inspectMovDisplayHeader(fingerprint,signal);headerProbe=true;}
+  if(/\.mov$/i.test(fingerprint.path)&&probe.streams?.some((s:any)=>s.codec_type==='video'&&(['arib-std-b67','smpte2084'].includes(s.color_transfer)||s.side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix')))&&(probe.movDisplayHeader?.version!==1||probe.movDisplayHeader?.issue==='clean-aperture-unverified'||probe.streams.filter((s:any)=>s.codec_type==='audio').length>1&&!probe.movDisplayHeader?.audioFacts)){probe.movDisplayHeader=await inspectMovDisplayHeader(fingerprint,signal);headerProbe=true;}
   if(needsHdrAacConfig(probe)){
     const audio=probe.streams.find((s:any)=>s.codec_type==='audio');
     const result=await execute(ffprobe(),['-v','error','-probesize','4194304','-analyzeduration','2000000','-select_streams','a','-show_streams','-show_data','-show_entries','stream=index,extradata','-of','json',fingerprint.path],{windowsHide:true,timeout:10000,maxBuffer:256*1024,signal});
@@ -200,6 +200,7 @@ export function avc5994CompatibilityInput(config:Parameters<typeof createJitServ
 
 /** Opt-in sources only. Runtime objects are client/resource scoped, never a global transcoder. */
 export function createExperimentalJit(directory: string, trace: JitTrace, overrides: Partial<Dependencies> = {}) {
+  const hdrHost=hdrHostCapability();
   const deps = { inspect: inspectJitMetadata, capability: acquireCapability, createRuntime: createJitServer, timing:chooseJitTiming, checkpoints:seekCheckpoints, resolveSeek:resolveJitSeek,
     devices: async () => await readShadowJson<RegisteredDmp[]>(path.join(shadowDirectory(), 'devices.json')) ?? [], ...overrides };
   const baseRuntime=deps.createRuntime;
@@ -305,7 +306,8 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
     if(isMpeg2JitTarget(profile)){const input=mpeg2InputEligibility(entry.lightweightProbe);if(mpeg2UnprocessableInput(entry.lightweightProbe)||(mpeg2Trial.wmaProInput||mpeg2Trial.dualAudio)&&!input.eligible){trace('MPEG2_INPUT_REJECTED',{sourceId:entry.objectId,reason:input.reason});return;}}
     if(scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,entry.lightweightProbe)&&!p._admission?.binding)return;
     const trial=matchingJitTrial(p.clientTrials,cap,profile);
-    const admitted=(!item||trial)?catalogJitCandidate(entry,p,cap):undefined;
+    if(item&&!trial&&hdrHost?.ready===false&&hdrNormalizationPlan(entry.lightweightProbe))return;
+    const admitted=(!item||trial)?catalogJitCandidate(entry,p,cap,undefined,hdrHost):undefined;
     if(trial&&!admitted){if(isMpeg2JitTarget(profile))trace('MPEG2_RESOURCE_REJECTED',{sourceId:entry.objectId,trial:mpeg2Trial,wmaPro:automaticWmaProInput(entry.lightweightProbe,cap,p.targetProfile,p.automaticClients?.wmaInputs,p.wmaInputPermissions,entry.fingerprint,mpeg2Trial.wmaProInput),sourceTechnical:mpeg2InputEligibility(entry.lightweightProbe),reason:'source-technical-or-input-policy-gate'});return;}
     if(item?(!matchingFingerprint(item.sourceFingerprint,entry.fingerprint)||!Number.isFinite(item.durationSeconds)||item.durationSeconds<=0):!admitted)return;
     const v = profile.video.value, t = profile.transport.value;
@@ -407,7 +409,13 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         const cached=await policy(),resolution=cached?resolveJitClient(cached,remote):undefined;
         if(!resolution?.profile||cached?.automaticClients?.priority==='automatic-first')await automatic.refresh(remote);
         stage('CLIENT_RESOLUTION',{remoteIp:remote,deviceId:resolution?.capability?.deviceId,sinkHash:resolution?.capability?.sinkHash,targetProfile:resolution?.profile?.id,reason:resolution?.reason??'JIT policy unavailable',unknowns:resolution?.unknowns});
-        const p = clientPolicy(cached,remote); assert.ok(p && resource(entry, remote, p), 'No opted-in JIT target for this client/source');
+        const p = clientPolicy(cached,remote);
+        const rejectUnavailableHdr=()=>{
+          stage('HDR_HOST_REJECTED',{reason:HDR_HOST_UNAVAILABLE});
+          res.writeHead(503,{'Content-Length':0,'Cache-Control':'no-store'}).end();
+        };
+        if(p&&hdrHost?.ready===false&&hdrNormalizationPlan(entry.lightweightProbe)){rejectUnavailableHdr();return;}
+        assert.ok(p && resource(entry, remote, p), 'No opted-in JIT target for this client/source');
         const auto=automatic.resolve(cached!,remote),advertised=resource(entry,remote,p)!;
         stage('CLIENT_FAMILY_SELECTION',{...auto,route:p._admission?.route,reason:p._admission?.reason,override:p._admission?.route==='explicit-override'||p._admission?.route==='individual-first',actualTarget:p.targetProfile,agreement:resolution?.profile&&auto.profile?resolution.profile.id===auto.profile.id:undefined,receiverVerification:'family candidate is not individual success'});
         const bindingParameter=new URL(req.url??'/', 'http://localhost').searchParams.get('clientBinding');
@@ -464,6 +472,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           }
         }
         const hdr=mpeg2Target?undefined:hdrNormalizationPlan(playbackProbe);
+        if(hdr&&hdrHost?.ready===false){rejectUnavailableHdr();return;}
         const actualInputIssue=movInputIssue(entry.filename,playbackProbe,hdr);
         if(actualInputIssue){stage('INPUT_FACTS_REJECTED',{reason:actualInputIssue});res.writeHead(422,{'Content-Length':0});res.end();return;}
         const geometry=movGeometryPlan(entry.filename,playbackProbe,hdr);if((geometry||hdr)&&(mpeg2Target||!commonAvcCadence(playbackProbe,true))){stage('INPUT_FACTS_REJECTED',{reason:'mov-oriented-cadence-or-output-unverified',cadence:resolvedDisplayCadence(playbackProbe)});res.writeHead(displayCadence?.failure?503:422,{'Content-Length':0});res.end();return;}

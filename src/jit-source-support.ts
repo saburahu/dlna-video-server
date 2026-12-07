@@ -24,6 +24,12 @@ export function jitSourceCapabilities(base:ExecutionCapabilities,probe:any):Exec
  const extra=(probe.executionDecoders??[]).filter((c:unknown):c is string=>typeof c==='string'&&allowed.has(c));
  return {...base,decoders:[...base.decoders,...extra.filter((c:string)=>!base.decoders.some(d=>d.codec===c)).map((codec:string)=>({codec,available:true}))]};
 }
+/** The probed Program Stream is decoded before common AVC output.
+ * Recording/custom TS remains governed by its separate classification. */
+export function jitMpegProgramStreamInput(source:MediaCharacteristics){
+ return source.transport.container==='mpeg'&&['mpeg1video','mpeg2video'].includes(source.video.codec);
+}
+
 export function jitSourcePixelFormat(video:MediaCharacteristics['video'],hdr?:HdrNormalizationPlan,avc=false){
  return video.bitDepth===(hdr?10:8)&&video.chroma==='420'||avc&&!hdr&&video.avcSdrPixelConversion===true;
 }

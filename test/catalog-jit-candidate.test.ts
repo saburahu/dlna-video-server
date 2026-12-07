@@ -141,3 +141,31 @@ test('catalog diagnostics expose independent visual and decoder blockers',()=>{
  assert.equal(catalogJitCandidate(e,withoutAudioDecoder,cap,reasons),undefined);
  for(const label of ['decoded-pixel-format-unsupported','picture-scan-unverified','audio execution capability unavailable'])assert.ok(reasons.includes(label),JSON.stringify(reasons));
 });
+test('known unavailable HDR host denies only input that needs the HDR worker',()=>{
+ const e=entry(),probe=e.lightweightProbe;
+ Object.assign(probe.streams[0],{profile:'Main 10',width:1920,height:1080,sample_aspect_ratio:'1:1',pix_fmt:'yuv420p10le',color_range:'tv',color_space:'bt2020nc',color_primaries:'bt2020',color_transfer:'arib-std-b67',r_frame_rate:'30000/1001',avg_frame_rate:'30000/1001'});
+ Object.assign(probe.streams[1],{profile:'LC',channel_layout:'stereo'});
+ assert.ok(catalogJitCandidate(e,p,cap,undefined,{ready:true}));
+ const reasons:string[]=[];
+ assert.equal(catalogJitCandidate(e,p,cap,reasons,{ready:false}),undefined);
+ assert.deepEqual(reasons,['hdr-host-unavailable']);
+ assert.ok(catalogJitCandidate(entry(),p,cap,undefined,{ready:false}));
+});
+test('automatic AVC decodes probed MPEG Program Stream without a receiver container grant',()=>{
+ const e=entry(),probe=e.lightweightProbe,profile=p.policy.profiles[0];
+ probe.format.format_name='mpeg';
+ probe.executionDecoders=['mpeg1video','mp2'];
+ Object.assign(probe.streams[0],{codec_name:'mpeg1video',profile:undefined,field_order:'progressive'});
+ Object.assign(probe.streams[1],{codec_name:'mp2',sample_rate:'44100'});
+ const trial={
+  version:'jit-client-trial-v1',enabled:true,deviceId:cap.deviceId,sinkHash:cap.sinkHash,targetProfile:p.targetProfile,
+  recipeFingerprint:jitRecipeFingerprint(profile),containers:['mp4','matroska'],reference:'scope fixture'
+ } as const;
+ const bundle={...p,clientTrials:[trial]};
+ assert.equal(catalogJitCandidate(e,bundle,cap),undefined);
+ const automaticEvidence={version:'family-candidate-v1',evidenceId:'fixture',family:'intel-upnp-layout',confidence:'fixture',requestFingerprint:'fixture',endpointFingerprint:'fixture'} as const;
+ const automatic={...bundle,clientTrials:[{...trial,automaticEvidence}]};
+ assert.equal(catalogJitCandidate(e,automatic,cap)?.execution.strategy,'full-transcode');
+ probe.executionDecoders=['mp2'];
+ assert.equal(catalogJitCandidate(e,automatic,cap),undefined);
+});

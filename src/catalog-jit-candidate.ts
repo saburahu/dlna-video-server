@@ -1,5 +1,5 @@
 import {jitPlaybackProbe} from './mov-audio-selection.js';
-import {hdrNormalizationPlan} from './hdr-normalization.js';
+import {HDR_HOST_UNAVAILABLE,hdrNormalizationPlan,type HdrHostCapability} from './hdr-normalization.js';
 import {movInputIssue,movGeometryPlan} from './input-facts.js';
 import {mpeg2TrialState} from './receiver-mpeg2-trial.js';
 import {mpeg2InputEligibility,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
@@ -11,14 +11,14 @@ import {planJitExecution} from './jit-execution-plan.js';
 import type {ExperimentalEntry} from './experimental-catalog.js';
 import type {ExperimentalJitPolicy} from './experimental-jit.js';
 import type {CapabilitySnapshot} from './playback-shadow.js';
-import {jitSourceCapabilities,jitSourcePixelFormat,LEGACY_VIDEO_DECODERS} from './jit-source-support.js';
+import {jitMpegProgramStreamInput,jitSourceCapabilities,jitSourcePixelFormat,LEGACY_VIDEO_DECODERS} from './jit-source-support.js';
 import {wmaInputAllowed} from './wma-input-scope.js';
 import {scopedWmaInputPermission} from './wma-input-permission.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
 import {cameraTsInput} from './camera-ts-input.js';
 
 /** Pure metadata admission; cadence is checked by the existing runtime, never guessed from extension. */
-export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPolicy,cap:CapabilitySnapshot,reasons?:string[]){
+export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPolicy,cap:CapabilitySnapshot,reasons?:string[],host?:HdrHostCapability){
  const reject=(reason:string)=>{reasons?.push(reason);return !reasons;};
  try{
   entry={...entry,lightweightProbe:jitPlaybackProbe(entry.lightweightProbe)};
@@ -26,6 +26,7 @@ export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPol
   if(!entry.lightweightProbe){reject('input-metadata-missing');return;}
   if(entry.sourceStale&&reject('source-fingerprint-stale'))return;
   const hdr=hdrNormalizationPlan(entry.lightweightProbe);
+  if(hdr&&host?.ready===false&&reject(HDR_HOST_UNAVAILABLE))return;
   const audioClockIssue=entry.lightweightProbe.streams?.find((v:any)=>v.codec_type==='audio')?.aacLcClockIssue;
   if(audioClockIssue&&reject('aac-opening-clock: '+audioClockIssue))return;
   const movIssue=movInputIssue(entry.filename,entry.lightweightProbe,hdr);
@@ -51,10 +52,10 @@ export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPol
   const evidence=observations.find(o=>o.profileId===profile.id&&o.outcome==='success'&&o.framing===profile.transport.value.framing)?.evidence;
   const trial=matchingJitTrial(p.clientTrials,cap,profile);
   if(trial?.automaticEvidence&&['avi','asf','ogg'].includes(source.transport.container)&&!p.automaticClients?.legacyInputs&&reject('automatic-legacy-inputs-disabled'))return;
-  if(trial?.automaticEvidence?.inputPolicy==='jit-legacy-inputs-v1'&&(source.audio||source.transport.container!=='mp4')&&!wmaInputAllowed(source.audio?.codec??'',Number(audio?.sample_rate),audio?.channels,audio?.channel_layout,p.automaticClients?.wmaInputs,source.video.codec)&&!scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,probe)&&!automaticWmaProInput(probe,cap,p.targetProfile,p.automaticClients?.wmaInputs,p.wmaInputPermissions,entry.fingerprint,mpeg2Trial.wmaProInput).eligible)return;
+  if(trial?.automaticEvidence?.inputPolicy==='jit-legacy-inputs-v1'&&(source.audio||source.transport.container!=='mp4')&&!wmaInputAllowed(source.audio?.codec??'',Number(audio?.sample_rate),audio?.channels,audio?.channel_layout,p.automaticClients?.wmaInputs,source.video.codec)&&!scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,probe)&&!automaticWmaProInput(probe,cap,p.targetProfile,p.automaticClients?.wmaInputs,p.wmaInputPermissions,entry.fingerprint,mpeg2Trial.wmaProInput).eligible&&reject('legacy-wma-source-clock-or-input-scope'))return;
   if(source.transport.container==='mpegts'){
    if((!cameraTsInput(probe)||isMpeg2JitTarget(profile))&&reject('camera-ts-input-contract'))return;
-  }else if(trial&&!trial.containers.includes(source.transport.container)&&reject('receiver-trial-container-scope'))return;
+  }else if(trial&&!trial.containers.includes(source.transport.container)&&!(trial.automaticEvidence&&!isMpeg2JitTarget(profile)&&jitMpegProgramStreamInput(source))&&reject('receiver-trial-container-scope'))return;
   if(!evidence&&!trial){reject('output-evidence-unavailable');return;}
   const target=trial?trialProfile(profile,trial):{...profile,video:{...profile.video,evidence:evidence!},audio:{...profile.audio,evidence:evidence!},transport:{...profile.transport,evidence:evidence!}};
   const decision=decidePlayback({source,sinkProtocolInfo:cap.sink,profiles:[target],observations,diagnosticTargets:trial?[{profileId:profile.id,reference:trial.reference}]:undefined,capabilities:jitSourceCapabilities(p.policy.capabilities,probe)});

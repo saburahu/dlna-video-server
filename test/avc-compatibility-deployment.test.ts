@@ -12,7 +12,7 @@ test('5994 compatibility is explicit deployment opt-in, immutable and independen
  f.runtime.probe.streams[0].r_frame_rate='60000/1001';f.runtime.probe.streams[0].avg_frame_rate='60000/1001';assert.equal(avc5994CompatibilityInput(f.config,f.runtime,true).config.avcFrameRate,'60000/1001');
 });
 test('5994 opt-in keeps unsupported, unobserved, low-rate and independent output routes unchanged',()=>{
- for(const change of [(f:any)=>delete f.runtime.clientTrial,(f:any)=>delete f.runtime.probe.displayCadence,(f:any)=>f.runtime.probe.displayCadence.frames=89,(f:any)=>f.runtime.probe.displayCadence.failure='timeout',(f:any)=>f.runtime.probe.streams[0].r_frame_rate='30/1',(f:any)=>f.runtime.probe.streams[0].r_frame_rate='120/1',(f:any)=>f.runtime.probe.streams[0].field_order='tt',(f:any)=>f.runtime.probe.streams[0].color_transfer='smpte2084',(f:any)=>f.config.dualAudio={},(f:any)=>f.config.experimentalClock={},(f:any)=>delete f.config.receiverCfr,(f:any)=>f.runtime.reference.targetProfile='mpeg2-jp-pcr-split-v1']){
+ for(const change of [(f:any)=>delete f.runtime.clientTrial,(f:any)=>delete f.runtime.probe.displayCadence,(f:any)=>f.runtime.probe.displayCadence.frames=89,(f:any)=>f.runtime.probe.displayCadence.failure='timeout',(f:any)=>f.runtime.probe.streams[0].r_frame_rate='30/1',(f:any)=>f.runtime.probe.streams[0].r_frame_rate='120/1',(f:any)=>f.runtime.probe.streams[0].field_order='tt',(f:any)=>f.runtime.probe.streams[0].color_transfer='linear',(f:any)=>f.config.dualAudio={},(f:any)=>f.config.experimentalClock={},(f:any)=>delete f.config.receiverCfr,(f:any)=>f.runtime.reference.targetProfile='mpeg2-jp-pcr-split-v1']){
  const f=fixture();change(f);assert.equal(avc5994CompatibilityInput(f.config,f.runtime,true).config,f.config);
  }
 });
