@@ -111,6 +111,7 @@
     "packaging/release-notes/0.6.0.md",
     "packaging/release-notes/0.6.1-rc.1.md",
     "packaging/release-notes/0.6.1-rc.2.md",
+    "packaging/release-notes/0.6.1-rc.3.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/runtime-files.mjs",
@@ -518,7 +519,7 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "d833d3a0af07eefe6e1be2b79a3e1fe6dd169abc60c3b7304c8efa1f6fd761dc"
+      "sha256": "004e008a95ebab7316ec5a136f11edab227f163fe39b028896eb2cde186a7bf8"
     },
     "CHANGELOG.md": {
       "models": [
@@ -526,7 +527,7 @@
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "c51cafb0e75837a37f386ed59372cfd8cc81f8584bb35c5d70e6e35c0c7dd490"
+      "sha256": "9cbcf494d964d5f776be0307f3c1542a19ee8da4dc66348cd67bd6cdca70a39d"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [

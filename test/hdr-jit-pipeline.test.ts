@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {HdrDecodedAudit,hdrHostCapability,hdrNormalizationPlan,hdrSpatialFilter,selectHdrAmf} from '../src/hdr-normalization.js';
-import {HDR_AMF_RECIPE,hdrAmfArguments,hdrPipelineArguments} from '../src/hdr-jit-pipeline.js';
+import {HdrDecodedAudit,hdrHostCapability,hdrNormalizationPlan,hdrSpatialFilter,selectHdrAmf,selectHdrAcceleration} from '../src/hdr-normalization.js';
+import {HDR_AMF_RECIPE,HDR_VULKAN_RECIPE,hdrAmfArguments,hdrVulkanArguments,hdrPipelineArguments} from '../src/hdr-jit-pipeline.js';
 import {jitArguments} from '../src/jit-stream.js';import {COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
 const probe={streams:[{codec_type:'video',codec_name:'hevc',profile:'Main 10',pix_fmt:'yuv420p10le',width:3840,height:2160,sample_aspect_ratio:'1:1',field_order:'progressive',r_frame_rate:'24000/1001',avg_frame_rate:'24000/1001',color_range:'tv',color_space:'bt2020nc',color_primaries:'bt2020',color_transfer:'arib-std-b67'},{codec_type:'audio',codec_name:'aac',profile:'LC',channels:2,channel_layout:'stereo',sample_rate:'48000'}]};
 test('v2 colour policy is fixed, static and separate from SDR recipes',()=>{const p=hdrNormalizationPlan(probe)!;assert.equal(p.version,'hlg1000-sdr203-bt2446a-v2a');assert.equal(p.targetNits,203);const f=hdrSpatialFilter(p);for(const term of['tonemapping=bt.2446a','gamut_mode=perceptual','peak_detect=0','apply_dolbyvision=0','contrast_recovery=0','range=tv'])assert(f.includes(term));const normal=jitArguments('source.mov',2989,10,undefined,undefined,undefined,{receiverCfr:COMMON_AVC_CFR});assert(!normal.join(' ').includes('libplacebo'));});
@@ -50,11 +50,11 @@ test('AMF keeps the existing seek, AVC, AAC and TS clocks with a single video/au
   j===result.indexOf('-hwaccel')+1||j===result.indexOf('-hwaccel_output_format')||
   j===result.indexOf('-hwaccel_output_format')+1?[]:[j===i?originalFilter:arg]);
  assert.deepEqual(conventional,base);
- const audit=new HdrDecodedAudit(p,true);
+ const audit=new HdrDecodedAudit(p,HDR_AMF_RECIPE);
  audit.push('n: 0 pts: 0 fmt:p010le s:1920x1080');
  audit.push('color_range:tv color_space:bt2020nc color_primaries:bt2020 color_trc:smpte2084');
  audit.finish();
- const wrong=new HdrDecodedAudit(p,true);
+ const wrong=new HdrDecodedAudit(p,HDR_AMF_RECIPE);
  assert.throws(()=>wrong.push('color_range:tv color_space:bt2020nc color_primaries:bt2020 color_trc:arib-std-b67'));
 });
 
@@ -64,24 +64,47 @@ test('HDR audit recovers the observed FFmpeg status write inside colour-range ou
  const prefix='[Parsed_showinfo_4 @ 00000000] ';
  const status='frame= 6428 fps= 59 q=29.0 size=  157054KiB time=00:01:46.68 bitrate=12059.1kbits/s speed=0.98x elapsed=0:01:48.89    \r';
  const rest=prefix+' color_space:bt2020nc color_primaries:bt2020 color_trc:arib-std-b67\r';
- const audit=new HdrDecodedAudit(plan,true);
+ const audit=new HdrDecodedAudit(plan,HDR_AMF_RECIPE);
  audit.push(frame);
  audit.push(prefix+'color_range:tv'+status+rest);
  audit.finish();
 
- const split=new HdrDecodedAudit(plan,true);
+ const split=new HdrDecodedAudit(plan,HDR_AMF_RECIPE);
  split.push(frame);
  split.push(prefix+'color_range:tv'+status);
  split.push(rest);
  split.finish();
 
  for(const range of ['pc','tvframe']){
-  const invalid=new HdrDecodedAudit(plan,true);
+  const invalid=new HdrDecodedAudit(plan,HDR_AMF_RECIPE);
   invalid.push(frame);
   assert.throws(()=>invalid.push(prefix+'color_range:'+range+' '+rest),/HDR decoded colour changed/);
  }
- const incomplete=new HdrDecodedAudit(plan,true);
+ const incomplete=new HdrDecodedAudit(plan,HDR_AMF_RECIPE);
  incomplete.push(frame);
  incomplete.push(prefix+'color_range:tv'+status);
  assert.throws(()=>incomplete.finish(),/Incomplete HDR decoded colour evidence/);
+});
+
+test('Vulkan direct retains the common seek, audio and TS arguments and selects only on verified capability',()=>{
+ const p=hdrNormalizationPlan(probe)!;
+ const ready=hdrHostCapability(JSON.stringify({unified:true,ready:true,acceleration:HDR_VULKAN_RECIPE}));
+ assert.equal(selectHdrAcceleration(ready,p,undefined),HDR_VULKAN_RECIPE);
+ assert.equal(selectHdrAcceleration(ready,p,'60000/1001'),HDR_VULKAN_RECIPE);
+ assert.equal(selectHdrAcceleration(ready,{...p,input:{...p.input,width:4096}},undefined),undefined);
+ assert.equal(selectHdrAcceleration(ready,undefined,'60000/1001'),undefined);
+ assert.equal(selectHdrAcceleration({ready:false,acceleration:HDR_VULKAN_RECIPE},p,undefined),undefined);
+ const seek:any={decodeFromStart:false,anchor:{pts:900000},firstVideoTicks:903903,audioTrimTicks:903900};
+ const base=jitArguments('source.mov',1407,20,seek,undefined,undefined,{receiverCfr:COMMON_AVC_CFR,avcFrameRate:'60000/1001',hdrNormalization:p,normalizeAudioClock:2/48000});
+ const vf=base.indexOf('-vf')+1;
+ for(const [original,gpu] of [['transpose=clock','transpose_vulkan=clock'],['transpose=cclock','transpose_vulkan=cclock'],['hflip,vflip','flip_vulkan']]){
+  const variant=base.slice();variant[vf]=variant[vf].replace(',fps=',','+original+',fps=');const result=hdrVulkanArguments(variant),graph=result[result.indexOf('-vf')+1];
+  assert.match(graph,new RegExp(gpu));assert(graph.indexOf('showinfo')<graph.indexOf(gpu));
+  assert.match(graph,/downscaler=lanczos.*hwdownload,format=yuv420p,pad=/);
+  assert.equal(result.filter(a=>a==='-i').length,1);assert.equal(result.filter(a=>a==='-nostats').length,1);
+  const comparable=result.slice();comparable[comparable.indexOf('-vf')+1]=variant[vf];comparable.splice(comparable.indexOf('-init_hw_device'),10);comparable.splice(comparable.indexOf('-nostats'),1);assert.deepEqual(comparable,variant);
+ }
+ const audit=new HdrDecodedAudit(p,HDR_VULKAN_RECIPE);
+ audit.push('n: 0 pts: 0 fmt:vulkan s:3840x2160');audit.push('color_range:tv color_space:bt2020nc color_primaries:bt2020 color_trc:arib-std-b67');audit.finish();
+ assert.throws(()=>new HdrDecodedAudit(p,HDR_VULKAN_RECIPE).push('n: 0 pts: 0 fmt:p010le s:3840x2160'),/pixel format changed/);
 });

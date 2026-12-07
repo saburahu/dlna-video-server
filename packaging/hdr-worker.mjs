@@ -9,7 +9,7 @@ const exec=promisify(execFile);
 export function hdrWorkerPath(root,config={},env=process.env){
  return path.resolve(root,env.PT3_FFMPEG||path.join(config.ffmpegDirectory||env.PT3_FFMPEG_DIR||path.join(root,'runtime'),'ffmpeg.exe'));
 }
-async function inspectAmf(file,options){
+async function inspectAcceleration(file,options){
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'pt3-hdr-probe-'));
  const sample=path.join(directory,'sample.hevc');
  const metadata='range=limited:color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc';
@@ -20,10 +20,18 @@ async function inspectAmf(file,options){
    '-x265-params','pools=1:frame-threads=1:log-level=error:colorprim=9:transfer=18:colormatrix=9:range=limited',
    '-f','hevc',sample],options);
   const output=['-i',sample,'-an','-frames:v','1'];
-  const vulkan=await exec(file,[...header,'-init_hw_device','vulkan=probe:0','-hwaccel','vulkan','-hwaccel_device','probe',
-   '-hwaccel_output_format','vulkan',...output,'-f','null','-'],options).catch(()=>null);
-  if(vulkan&&/Video: wrapped_avframe[^\r\n]*\bvulkan\b/.test(vulkan.stderr)&&!/Failed setup for format vulkan/.test(vulkan.stderr))
-   return {accelerationReason:'existing Vulkan HEVC hardware decoding available'};
+  const direct=await exec(file,[...header,'-nostats','-init_hw_device','vulkan=hdr:0','-filter_hw_device','hdr',
+   '-hwaccel','vulkan','-hwaccel_device','hdr','-hwaccel_output_format','vulkan','-i',sample,'-an',
+   '-filter_complex','[0:v]showinfo=checksum=0,split[render][depth];'+
+    '[render]libplacebo=w=1920:h=1080:format=yuv420p:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:'+
+    'tonemapping=bt.2446a:gamut_mode=perceptual:peak_detect=0:apply_dolbyvision=0:contrast_recovery=0:'+
+    'upscaler=lanczos:downscaler=lanczos:dither_temporal=0,hwdownload,format=yuv420p[video];'+
+    '[depth]hwdownload,format=p010le,showinfo=checksum=0[depthcheck]',
+   '-map','[video]','-map','[depthcheck]','-frames:v:0','1','-frames:v:1','1',
+   '-c:v:0','libx264','-preset','veryfast','-c:v:1','wrapped_avframe','-f','null','-'],options).catch(()=>null);
+  if(direct&&/fmt:vulkan[^\r\n]*s:3840x2160/.test(direct.stderr)&&/fmt:p010le[^\r\n]*s:3840x2160/.test(direct.stderr)&&
+     /Video: h264[^\r\n]*yuv420p\(tv, bt709/.test(direct.stderr)&&!/Failed setup for format vulkan/.test(direct.stderr))
+   return {acceleration:'vulkan-video-lanczos-v1',accelerationReason:'Vulkan HEVC Main 10/P010, direct libplacebo and libx264 probe passed'};
   const amf=await exec(file,[...header,'-hwaccel','amf','-hwaccel_output_format','amf',...output,
    '-vf','vpp_amf=w=1920:h=1080:format=p010le,hwdownload,format=p010le,showinfo=checksum=0,'+
     'libplacebo=w=1920:h=1080:format=yuv420p:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:tonemapping=bt.2446a:upscaler=bilinear:downscaler=bilinear',
@@ -52,7 +60,7 @@ export async function inspectHdrWorker(root,config={},env=process.env,{gpu=false
   if(!/\blibplacebo\b/.test(filters.stdout))throw Error('FFmpeg has no libplacebo');
   if(gpu)await exec(file,['-hide_banner','-v','error','-init_hw_device','vulkan=hdr:0','-filter_hw_device','hdr','-f','lavfi','-i','color=s=64x64:r=1:d=1','-vf','libplacebo=w=64:h=64:format=yuv420p:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:tonemapping=bt.2446a:gamut_mode=perceptual:peak_detect=0:apply_dolbyvision=0:contrast_recovery=0','-frames:v','1','-f','null','-'],options);
   const acceleration=gpu&&process.platform==='win32'?
-   await inspectAmf(file,options).catch(error=>({accelerationReason:String(error.message)})):{};
+   await inspectAcceleration(file,options).catch(error=>({accelerationReason:String(error.message)})):{};
   return {...common,ready:true,sha256,gpuChecked:gpu,...acceleration,colour:'BT.2446A/perceptual; HLG and PQ; no RPU'};
  }catch(e){return {...common,ready:false,reason:String(e.message),sdrUnaffected:true};}
 }

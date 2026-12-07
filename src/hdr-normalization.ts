@@ -2,19 +2,19 @@ import {jitPlaybackProbe} from './mov-audio-selection.js';
 import assert from 'node:assert/strict';
 import {displayGeometry} from './display-geometry.js';
 import {execute,ffmpeg} from './prepare-executor.js';
-import {HDR_AMF_RECIPE,requireHdrColourTool} from './hdr-jit-pipeline.js';
+import {HDR_AMF_RECIPE,HDR_VULKAN_RECIPE,requireHdrColourTool,type HdrAcceleration} from './hdr-jit-pipeline.js';
 import {observedProgressive60Cadence} from './display-cadence.js';
 
 export interface HdrHostCapability {
  ready:boolean;
- acceleration?:typeof HDR_AMF_RECIPE;
+ acceleration?:HdrAcceleration;
 }
 export function hdrHostCapability(value=process.env.PT3_HDR_RUNTIME_DIAGNOSTIC):HdrHostCapability|undefined {
  if(!value)return;
  try {
   const report=JSON.parse(value);
   if(report?.unified===true&&typeof report.ready==='boolean')
-   return {ready:report.ready,...(report.ready&&report.acceleration===HDR_AMF_RECIPE?{acceleration:HDR_AMF_RECIPE}:{})};
+   return {ready:report.ready,...(report.ready&&(report.acceleration===HDR_AMF_RECIPE||report.acceleration===HDR_VULKAN_RECIPE)?{acceleration:report.acceleration}:{})};
  }catch { /* An older or standalone launcher has no trusted readiness result. */ }
 }
 export const HDR_HOST_UNAVAILABLE='hdr-host-unavailable';
@@ -22,6 +22,13 @@ export const HDR_HOST_UNAVAILABLE='hdr-host-unavailable';
 export function selectHdrAmf(host:HdrHostCapability|undefined,plan:HdrNormalizationPlan|undefined,rate:string|undefined){
  return host?.ready===true&&host.acceleration===HDR_AMF_RECIPE&&rate==='60000/1001'&&
   !!plan?.temporalConversion&&plan.amfGeometry===true;
+}
+
+export function selectHdrAcceleration(host:HdrHostCapability|undefined,plan:HdrNormalizationPlan|undefined,rate:string|undefined):HdrAcceleration|undefined {
+ // The validated direct-decode envelope is UHD; wider inputs retain compatibility handling.
+ if(host?.ready&&host.acceleration===HDR_VULKAN_RECIPE&&plan?.version==='hlg1000-sdr203-bt2446a-v2a'&&plan.input.width<=3840)
+  return HDR_VULKAN_RECIPE;
+ if(selectHdrAmf(host,plan,rate))return HDR_AMF_RECIPE;
 }
 
 export interface HdrNormalizationPlan {
@@ -80,11 +87,11 @@ export function requireLegacyHdrFilters(){const tool=ffmpeg();let task=filters.g
 export class HdrDecodedAudit {
  frames=0;colourFrames=0;
  private colour:Record<string,string>={};
- constructor(readonly plan:HdrNormalizationPlan,readonly amf=false){}
+ constructor(readonly plan:HdrNormalizationPlan,readonly acceleration?:HdrAcceleration){}
  push(line:string){
   // FFmpeg may insert its CR-terminated status write inside an av_log field.
   line=line.replace(/frame=\s*\d+\s+fps=\s*[\d.]+\s+q=\s*-?[\d.]+[^\r\n]*\r/g,'');
-  for(const record of line.split(/(?=\bn:\s*\d+\s+pts:)/)){const m=/^n:\s*\d+\s+pts:.*?\bfmt:(\S+).*?\bs:(\d+)x(\d+)/.exec(record);if(m){assert.equal(m[1],this.amf?'p010le':'yuv420p10le','HDR decoded pixel format changed');assert.equal(+m[2],this.amf?this.plan.fitWidth:this.plan.input.width);assert.equal(+m[3],this.amf?this.plan.fitHeight:this.plan.input.height);this.frames++;}}
+  for(const record of line.split(/(?=\bn:\s*\d+\s+pts:)/)){const m=/^n:\s*\d+\s+pts:.*?\bfmt:(\S+).*?\bs:(\d+)x(\d+)/.exec(record);if(m){const resized=this.acceleration===HDR_AMF_RECIPE;assert.equal(m[1],resized?'p010le':this.acceleration===HDR_VULKAN_RECIPE?'vulkan':'yuv420p10le','HDR decoded pixel format changed');assert.equal(+m[2],resized?this.plan.fitWidth:this.plan.input.width);assert.equal(+m[3],resized?this.plan.fitHeight:this.plan.input.height);this.frames++;}}
   // FFmpeg audio/video log writes can interleave inside a colour record.
   // Assemble all four fields before checking; incomplete records still fail EOF.
   const clean=line.replace(/n:\d+ pts:.*?plane_checksums:\s*\[[^\]]*\]/g,'').replace(/plane_checksums:\s*\[[^\]]*\]/g,'').replace(/checksum:[0-9A-F]+/gi,'');

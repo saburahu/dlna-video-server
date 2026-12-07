@@ -1,10 +1,10 @@
-# HDR runtime — v0.6.1-rc.2
+# HDR runtime — v0.6.1-rc.3
 
 ## One FFmpeg installation
 
 Private includes the validated Windows x64 FFmpeg 8.1.2 full build. Clean Setup requires no separate HDR FFmpeg path. Public does not redistribute FFmpeg: download the official Gyan 8.1.2 full static build, and select its bin directory containing ffmpeg.exe and ffprobe.exe in the existing Setup flow. Essentials does not include libplacebo and is insufficient for HDR. Public may still use supported essentials builds for SDR; the dashboard explains unavailable HDR.
 
-HDR and normal AVC/AAC use the same executable. The established two-process path retains NUT timestamp transfer, cancellation, clock auditing, tone mapping and colour settings. A Vulkan-capable GPU and working Vulkan driver are required. GPU capability is checked at packaged startup, and the dashboard shows readiness, errors and the remedy. No automatic unvalidated CPU colour fallback is used.
+HDR and normal AVC/AAC use the same executable. Startup probes Vulkan Video HEVC Main 10 decoding, P010, direct libplacebo rendering and libx264. A successful probe selects single-process Vulkan with Lanczos within the validated input size. The existing AMF recipe remains available on compatible hosts. The two-process NUT route remains a compatibility path and may underrun on long PQ streams. A Vulkan-capable GPU and working Vulkan driver are required. GPU capability is checked at packaged startup, and the dashboard shows readiness, errors and the remedy. No automatic unvalidated CPU colour fallback is used.
 
 The validated full archive is https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/ffmpeg-8.1.2-full_build.zip (SHA-256 b8cdefab5f50590a076c27c2b56b0294a0e6154faded28ba1ba05ebc4f801f57). Build/source and executable hashes are recorded in runtime-lock.json / hdr-runtime-lock.json and the package manifest. Gyan static builds are GPLv3; the Private package retains the actual build license and notices. No nonfree build is accepted.
 
@@ -20,7 +20,7 @@ Stop the old server and preserve its complete launcher.json, original ZIP and da
 
 HLG-compatible Dolby Vision Profile 8 base-layer processing continues without RPU or dynamic peak detection. Eligible HDR10/PQ HEVC Main 10 uses its PQ signal; other Dolby Vision profiles and unsupported HDR signals remain outside the admitted scope. Existing 59.94p compatibility settings and unresolved DBR rapid-skip limitation remain unchanged.
 
-The colour worker uses FFmpeg automatic hardware decoding where available, then losslessly normalizes P010 storage to planar 10-bit before existing audits. CPU/native encoding and two-process timestamp transfer remain unchanged. High-resolution/high-fps real-time performance may require a working HEVC Main10 hardware decoder as well as Vulkan. A Vulkan-capable GPU alone is not a performance guarantee.
+The compatibility colour worker uses FFmpeg automatic hardware decoding where available and normalizes P010 storage to planar 10-bit before audit. Direct Vulkan keeps the decoded hardware frames through Lanczos and tone mapping, then hands 8-bit SDR to the software encoder. The startup probe independently checks P010. Runtime video sequence, dimensions, HDR colour and output clocks are still audited. High-resolution/high-fps real-time performance may require a working HEVC Main10 hardware decoder as well as Vulkan. A Vulkan-capable GPU alone is not a performance guarantee.
 
 ## Vulkan loader failure on Windows
 

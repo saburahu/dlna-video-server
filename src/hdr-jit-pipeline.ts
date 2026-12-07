@@ -11,6 +11,20 @@ const checks=new Map<string,Promise<void>>();
 export function requireHdrColourTool(){const tool=hdrColourTool();let p=checks.get(tool);if(!p){p=execute(tool,['-hide_banner','-filters'],{windowsHide:true,timeout:5000,maxBuffer:1024*1024}).then(r=>{assert.match(r.stdout,/\blibplacebo\b/,'HDR v2-A requires a libplacebo/Vulkan colour worker (PT3_HDR_FFMPEG); no v1 fallback');});checks.set(tool,p);p.catch(()=>checks.delete(tool));}return p;}
 
 export const HDR_AMF_RECIPE='amf-hlg-pq-p010-bilinear-v1';
+export const HDR_VULKAN_RECIPE='vulkan-video-lanczos-v1';
+export type HdrAcceleration=typeof HDR_AMF_RECIPE|typeof HDR_VULKAN_RECIPE;
+
+export function hdrVulkanArguments(base:readonly string[]){
+ const args=[...base],input=args.indexOf('-copyts'),vf=args.indexOf('-vf')+1;
+ assert(input>=0&&vf>input&&args[vf].includes('libplacebo=')&&args[vf].includes(',pad='));
+ // Keep HDR frames on the decoding device. CPU geometry after tone mapping and
+ // the software encoder receive the same 8-bit SDR format as before.
+ args[vf]=args[vf].replace(/,transpose=(c?clock)(?=,)/g,',transpose_vulkan=$1')
+  .replace(',hflip,vflip,',',flip_vulkan,').replace(',pad=',',hwdownload,format=yuv420p,pad=');
+ args.splice(input,0,'-init_hw_device','vulkan=hdr:0','-filter_hw_device','hdr',
+  '-hwaccel','vulkan','-hwaccel_device','hdr','-hwaccel_output_format','vulkan');
+ return args.includes('-nostats')?args:['-nostats',...args];
+}
 
 export function hdrAmfArguments(base:readonly string[]){
  const args=[...base],input=args.indexOf('-copyts'),vf=args.indexOf('-vf')+1;

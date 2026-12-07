@@ -1,6 +1,6 @@
 HDR runtime: Private bundles one FFmpeg 8.1.2 full; Public selects one external full build. No separate 7.1.1 colour path is needed. See packaging/HDR-INSTALL.md.
 
-> **v0.6.1-rc.2** 配布候補 — [変更内容と既知の制限](packaging/release-notes/0.6.1-rc.2.md)
+> **v0.6.1-rc.3** 配布候補 — [変更内容と既知の制限](packaging/release-notes/0.6.1-rc.3.md)
 > 正式版 v0.6.0 — [HDRの導入](packaging/HDR-INSTALL.md)
 
 v0.6.0の正式版です。[変更内容と既知の制限](packaging/release-notes/0.6.0.md)。
@@ -79,3 +79,4 @@ TVから見えない場合はDiagnose.cmdを実行してください。Windows�
 スマートフォンMOVの回転、高fps・混在cadence、フルレンジ、音声なし、HLG入力の対応範囲を広げました。実機確認と既知の制限は [rc.7リリースノート](packaging/release-notes/0.6.0-rc.7.md) に記載しています。
 
 変更内容と既知の制限は [変更履歴](CHANGELOG.md) を参照してください。既存の29.97p、VFR、インターレース、MPEG-2、録画TSの配信経路は継続します。
+HDR処理の経路選択と既知の制限は [HDR導入ガイド](packaging/HDR-INSTALL.md) を参照してください。

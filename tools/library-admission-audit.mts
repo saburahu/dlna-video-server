@@ -12,7 +12,7 @@ import {inspectJitMetadata} from '../src/experimental-jit.ts';
 import {compactCatalogProbe} from '../src/catalog-background.ts';
 import {needsCadenceRefresh, observeOpeningCadence} from '../src/display-cadence.ts';
 import {avcHighRateEligible, commonAvcCadence} from '../src/compatible-container-cfr.ts';
-import {HDR_HOST_UNAVAILABLE,hdrHostCapability,hdrNormalizationPlan,selectHdrAmf} from '../src/hdr-normalization.ts';
+import {HDR_HOST_UNAVAILABLE,hdrHostCapability,hdrNormalizationPlan,selectHdrAcceleration} from '../src/hdr-normalization.ts';
 import {receiverAvcFrameRate} from '../src/receiver-avc-frame-rate.ts';
 import {isMpeg2JitTarget} from '../src/mpeg2-jit-target.ts';
 
@@ -93,7 +93,7 @@ try{
   const route=candidate&&!cadenceBlocked&&!hostBlocked?(!avc?'MPEG-2 JIT':
     (hdr?(hdr.input.transfer==='smpte2084'?'PQ/':'HLG/'):'')+(outputRate?'AVC 59.94p':fixed?'AVC 29.97p':'AVC retained PTS')):'blocked';
   const v=probe?.streams?.find((s:any)=>s.codec_type==='video');
-  const hdrExecution=hdr&&route!=='blocked'&&avc?(selectHdrAmf(host,hdr,outputRate)?'amf':'vulkan'):undefined;
+  const hdrExecution=hdr&&route!=='blocked'&&avc?(selectHdrAcceleration(host,hdr,outputRate)??'vulkan-two-process-compatibility'):undefined;
   const a=probe?.streams?.filter((s:any)=>s.codec_type==='audio')??[];
   const classification=JSON.stringify([route,r.container,v?.codec_name,v?.profile,v?.pix_fmt,v?.field_order,v?.color_transfer,v?.color_range,
    v?.color_space,v?.side_data_list?.some((s:any)=>s.side_data_type==='Display Matrix')??false,a.map((s:any)=>[s.codec_name,s.channels,s.sample_rate,s.audioGapPadding??false])]);
