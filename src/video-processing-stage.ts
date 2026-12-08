@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 
-export type VideoFrameSurface = 'vulkan' | 'amf' | 'cuda' | 'qsv';
+export type VideoFrameSurface = 'vulkan' | 'amf' | 'cuda' | 'qsv' | 'd3d11';
 export type ResizedYuvSurface = 'p010le' | 'nv12';
 
 export type HardwareVideoInput =
  | {surface:'vulkan'|'cuda'; device:string}
  | {surface:'amf'}
- | {surface:'qsv'; device:string};
+ | {surface:'qsv'|'d3d11'; device:string};
 
 export function hardwareVideoInputArguments(input:HardwareVideoInput):string[] {
  const {surface}=input;
  if(surface==='amf')return ['-hwaccel',surface,'-hwaccel_output_format',surface];
+ if(surface==='d3d11')return ['-init_hw_device',`d3d11va=${input.device}:0`,
+  '-hwaccel','d3d11va','-hwaccel_device',input.device,'-hwaccel_output_format',surface];
  return ['-init_hw_device',
   surface==='qsv'?`qsv=${input.device}:hw,child_device_type=d3d11va`:`${surface}=${input.device}:0`,
   '-filter_hw_device',input.device,'-hwaccel',surface,'-hwaccel_device',input.device,'-hwaccel_output_format',surface];
@@ -43,6 +45,11 @@ export function sdrHardwareArguments(base:readonly string[],input:HardwareVideoI
  return withHardwareVideoStage(base,input,filter=>{
   assert.ok(filter.includes(cpuScale),'Trial requires the ordinary fit-to-1080 SDR filter');
   assert.ok(!/libplacebo=|transpose=|flip|bwdif=|in_range=/.test(filter),'Trial does not replace geometry or colour normalization');
+  if(input.surface==='d3d11'){
+   const audit='showinfo=checksum=0,';
+   assert.ok(filter.startsWith(audit),'D3D11VA trial requires one input cadence audit');
+   return audit+'hwdownload,format='+surface+','+filter.slice(audit.length);
+  }
   let scale:string;
   let download:string;
   switch(input.surface){
