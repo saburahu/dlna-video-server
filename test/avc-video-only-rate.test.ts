@@ -1,0 +1,17 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {avcHighRateCandidate} from '../src/compatible-container-cfr.js';
+
+test('high-rate AVC hint accepts silent MP4 while retaining existing Matroska and multiple-audio admission',()=>{
+    const video={codec_type:'video',codec_name:'hevc',pix_fmt:'yuv420p10le',width:3840,height:2160,
+        color_range:'tv',color_space:'bt709',color_primaries:'bt709',color_transfer:'bt709',
+        field_order:'progressive',r_frame_rate:'60000/1001',avg_frame_rate:'60000/1001'};
+    const audio={codec_type:'audio',codec_name:'aac'};
+    for(const format_name of ['mov,mp4,m4a,3gp,3g2,mj2','matroska,webm']){
+        const format={format_name};
+        assert.equal(avcHighRateCandidate({format,streams:[video]}),format_name.includes('mp4'));
+        assert(avcHighRateCandidate({format,streams:[video,audio]}));
+        assert(!avcHighRateCandidate({format,streams:[video,audio,audio]}));
+        assert(!avcHighRateCandidate({format,streams:[{...video,field_order:'tt'}]}));
+    }
+});

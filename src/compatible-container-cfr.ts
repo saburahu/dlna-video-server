@@ -43,10 +43,12 @@ function verifiedOrientedMov(probe:any,video=singleVideo(probe)):boolean {
 
 /** Header-only hint for URL binding and reservation, never sufficient for selection. */
 export function avcHighRateCandidate(probe:any):boolean {
- if(!String(probe?.format?.format_name).split(',').some(format=>format==='mp4'||format==='matroska'))return false;
+ const formats=String(probe?.format?.format_name).split(',');
+ if(!formats.some(format=>format==='mp4'||format==='matroska'))return false;
  if(hdrNormalizationPlan(probe)?.highRateInput)return true;
  const video=singleVideo(probe),rate=headerFrameRate(video?.r_frame_rate),average=headerFrameRate(video?.avg_frame_rate);
  const oriented=verifiedOrientedMov(probe,video);
+ const audioTracks=probe.streams.filter((stream:any)=>stream.codec_type==='audio').length;
  const progressive=video?.field_order==='progressive'||(oriented||avcSdrPixelConversion(video))&&video?.codec_name==='hevc'&&!video.field_order&&probe.inputPictureStructure==='frame-sequence';
  return !!video && rate!==undefined && average!==undefined && average>=55 &&
   (rate===60000/1001||rate===60 ? average<=61 : oriented&&rate>60&&average>61) &&
@@ -54,7 +56,8 @@ export function avcHighRateCandidate(probe:any):boolean {
   ['tv','pc'].includes(video.color_range)&&[video.color_space,video.color_primaries,video.color_transfer].every(value=>value==='bt709') &&
   (oriented||!video.tags?.rotate&&!video.side_data_list?.some((item:any)=>/display matrix/i.test(item.side_data_type??''))) &&
   !video.side_data_list?.some((item:any)=>/dovi|mastering display|content light/i.test(item.side_data_type??'')) &&
-  probe.streams.filter((stream:any)=>stream.codec_type==='audio').length===1;
+  // The established video-only path supplies MP4 timing. Matroska admission is unchanged.
+  (audioTracks===1||audioTracks===0&&formats.includes('mp4'));
 }
 
 export function avcHighRateEligible(probe:any):boolean {
