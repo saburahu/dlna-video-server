@@ -1,5 +1,7 @@
 import {inspectTsSource} from './ts-source-classification.js';
 import type {Fingerprint} from './playback-shadow.js';
+import type {JitSeekPlan} from './jit-seek.js';
+import {receiverCfrFirstTick,type AvcFrameRate} from './receiver-cfr-trial.js';
 
 export const cameraTsFilename = (file: string) => /\.(?:mts|m2ts|ts)$/i.test(file);
 
@@ -31,6 +33,13 @@ export function cameraTsInput(probe: any) {
 
 export function cameraTsClassification(fingerprint: Fingerprint) {
   return inspectTsSource(fingerprint.path, fingerprint);
+}
+
+export function cameraTsSeek(requested:number,minimumTicks:number,rate:AvcFrameRate='30000/1001'):JitSeekPlan {
+  const firstVideoTicks=receiverCfrFirstTick(Math.ceil(requested*90000),rate);
+  const pts=Math.max(0,firstVideoTicks-90000);
+  return {requested,anchor:{pts,index:0},firstVideoTicks,audioTrimTicks:Math.ceil(requested*90000/1920)*1920,
+    minimumTicks,policyFingerprint:'camera-ts-cfr-v1',preRollSeconds:(firstVideoTicks-pts)/90000};
 }
 
 /** FFmpeg -copyts -start_at_zero subtracts the same container origin for A/V. */

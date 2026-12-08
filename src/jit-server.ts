@@ -1,7 +1,7 @@
 import {AVC_5994_JIT} from './avc-5994-jit.js';
 import {receiverAvcFrameRate,type ReceiverAvcFrameRate} from './receiver-avc-frame-rate.js';
 import {jitPlaybackProbe} from './mov-audio-selection.js';
-import {cameraTsInput} from './camera-ts-input.js';
+import {cameraTsInput,cameraTsSeek} from './camera-ts-input.js';
 import {startHdrPipeline} from './hdr-jit-pipeline.js';
 import {jitEncoderArguments,sdrEncoderSelection,type JitVideoExecution} from './jit-video-arguments.js';
 import {inspectMovDisplayHeader} from './mov-display-header.js';
@@ -17,7 +17,7 @@ import {H264_AVI_CFR,matchingH264AviCfrTrial,type ReceiverH264AviCfrTrial} from 
 import {WMV_RECEIVER_CFR,matchingReceiverWmvCfrTrial,type ReceiverWmvCfrTrial} from './receiver-wmv-cfr-trial.js';
 import {AacPipeAudit} from './aac-pair-audit.js';
 import {selectDualAudio,withDualAudioArguments,DualAudioClocks,type DualAudioPlan,type DualAudioPermission} from './jit-dual-audio.js';
-import {receiverCfrTrial,receiverCfrFirstTick,avcFrameTicks,type ReceiverCfrTrial,type ReceiverCfr} from './receiver-cfr-trial.js';
+import {receiverCfrTrial,avcFrameTicks,type ReceiverCfrTrial,type ReceiverCfr} from './receiver-cfr-trial.js';
 import {isMpeg2JitTarget,mpeg2JitArguments,mpeg2FieldTrialArguments,mpeg2Seek,mpeg2AuditPresentationStart,MPEG2_JIT_FEATURES,MPEG2_JIT_PROTOCOL,MPEG2_MEDIA_SHIFT,MPEG2_BLOCK_PACKETS} from './mpeg2-jit-target.js';
 import {splitPcrPackets} from './split-ts-pcr.js';
 import {matchingJitTrial,trialProfile,type JitClientTrial} from './jit-client-trial.js';
@@ -86,13 +86,7 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
  const camera=cameraTsInput(metadata);
  const indexedGapAudio=usesBoundedAudioGridSeek(metadata,config.receiverCfr===COMMON_AVC_CFR);
  const avcSeek=async (requested:number,signal:AbortSignal,applyOriginReplay:boolean)=>{
-  if(camera){
-   const firstVideoTicks=receiverCfrFirstTick(Math.ceil(requested*90000));
-   const anchor=Math.max(0,firstVideoTicks-90000);
-   return {requested,anchor:{pts:anchor,index:0},firstVideoTicks,
-    audioTrimTicks:Math.ceil(requested*90000/1920)*1920,minimumTicks:minimum,
-    policyFingerprint:'camera-ts-cfr-v1',preRollSeconds:(firstVideoTicks-anchor)/90000} satisfies JitSeekPlan;
-  }
+  if(camera)return cameraTsSeek(requested,minimum,config.avcFrameRate);
   if(indexedGapAudio)return boundedGridSeek(config.source,requested,duration,minimum,AbortSignal.any([signal,AbortSignal.timeout(8000)]),timeBase);
   const cache=await checkpoint(signal,Math.min(duration,requested+3));
   const resolved=await resolveJitSeek(config.source,cache,requested,signal,timeBase);
@@ -153,7 +147,7 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
  const geometry=movGeometryPlan(config.source,{...probe,inputFacts:probe.inputFacts??inputFacts(probe)},hdr);if(geometry)assert.ok(!mpeg2&&commonAvcCadence(probe,true,!!config.avcFrameRate)===COMMON_AVC_CFR&&config.receiverCfr===COMMON_AVC_CFR,'Oriented MOV needs positive low-cadence observation and common AVC output');
  const mainMux12=!mpeg2&&!config.avcFrameRate&&v.profile==='Main'&&v.level===40&&process.env.PT3_AVC_MAIN_MUXRATE==='12000000';
  if(mainMux12)log('AVC_MUX_SELECTION',{connectionId,bitsPerSecond:12000000,profile:v.profile,level:v.level});
- const executionPlan={mainMux12,...(cameraTsInput(probe)?{cameraTsTimeline:true}:{}),...(config.avcFrameRate?{avcFrameRate:config.avcFrameRate}:{}),...(probe.audioSelection?{audioStreamIndex:probe.audioSelection.streamIndex,audioSelection:probe.audioSelection}:{}),...planJitExecution(source.characteristics,candidate,geometry,hdr,config.avcFrameRate),...(verifyDeclaredShortAudio?{reconcileAudioTimeline:false}:{}),...(repairedAudioEnd!==undefined?{repairMp4AacOrigin:true}:{}),...(config.receiverCfr?{receiverCfr:config.receiverCfr}:{})};if(config.receiverCfr){assert.ok(runtime&&!mpeg2&&!config.experimentalClock,'Cadence normalization requires the compatible AVC runtime');assert.equal(config.receiverCfr===COMMON_AVC_CFR?commonAvcCadence(probe,true,!!config.avcFrameRate):config.receiverCfr===H264_AVI_CFR?(matchingH264AviCfrTrial(runtime.receiverH264AviCfrAuthorization?[runtime.receiverH264AviCfrAuthorization]:undefined,cap,probe,true,reference.sourceFingerprint)?H264_AVI_CFR:undefined):config.receiverCfr===WMV_RECEIVER_CFR?(matchingReceiverWmvCfrTrial(runtime.receiverWmvCfrAuthorization?[runtime.receiverWmvCfrAuthorization]:undefined,cap,probe,true,reference.sourceFingerprint)?WMV_RECEIVER_CFR:undefined):receiverCfrTrial(runtime.receiverCfrAuthorization?[runtime.receiverCfrAuthorization]:undefined,cap,probe,true),config.receiverCfr,'Receiver CFR source/identity authorization changed');}assert.equal(executionPlan.minimumTicks,minimum);if(config.avcFrameRate&&legacyJpExperiment){executionPlan.transport.profileName=t.profileName;log('AVC_OUTPUT_COMPATIBILITY_EXPERIMENT',{frameRate:config.avcFrameRate,profile:AVC_5994_JIT.profile,level:AVC_5994_JIT.level,pn:t.profileName,conformance:'JP High4.2/1080p59.94 normative conformance unconfirmed',peerScope:'bound receiver address and loopback only'});}
+ const executionPlan={mainMux12,cameraFieldRate:!!config.avcFrameRate&&cameraTsInput(probe)&&probe.cameraFieldObservation?.state==='observed',...(cameraTsInput(probe)?{cameraTsTimeline:true}:{}),...(config.avcFrameRate?{avcFrameRate:config.avcFrameRate}:{}),...(probe.audioSelection?{audioStreamIndex:probe.audioSelection.streamIndex,audioSelection:probe.audioSelection}:{}),...planJitExecution(source.characteristics,candidate,geometry,hdr,config.avcFrameRate),...(verifyDeclaredShortAudio?{reconcileAudioTimeline:false}:{}),...(repairedAudioEnd!==undefined?{repairMp4AacOrigin:true}:{}),...(config.receiverCfr?{receiverCfr:config.receiverCfr}:{})};if(config.receiverCfr){assert.ok(runtime&&!mpeg2&&!config.experimentalClock,'Cadence normalization requires the compatible AVC runtime');assert.equal(config.receiverCfr===COMMON_AVC_CFR?commonAvcCadence(probe,true,!!config.avcFrameRate):config.receiverCfr===H264_AVI_CFR?(matchingH264AviCfrTrial(runtime.receiverH264AviCfrAuthorization?[runtime.receiverH264AviCfrAuthorization]:undefined,cap,probe,true,reference.sourceFingerprint)?H264_AVI_CFR:undefined):config.receiverCfr===WMV_RECEIVER_CFR?(matchingReceiverWmvCfrTrial(runtime.receiverWmvCfrAuthorization?[runtime.receiverWmvCfrAuthorization]:undefined,cap,probe,true,reference.sourceFingerprint)?WMV_RECEIVER_CFR:undefined):receiverCfrTrial(runtime.receiverCfrAuthorization?[runtime.receiverCfrAuthorization]:undefined,cap,probe,true),config.receiverCfr,'Receiver CFR source/identity authorization changed');}assert.equal(executionPlan.minimumTicks,minimum);if(config.avcFrameRate&&legacyJpExperiment){executionPlan.transport.profileName=t.profileName;log('AVC_OUTPUT_COMPATIBILITY_EXPERIMENT',{frameRate:config.avcFrameRate,profile:AVC_5994_JIT.profile,level:AVC_5994_JIT.level,pn:t.profileName,conformance:'JP High4.2/1080p59.94 normative conformance unconfirmed',peerScope:'bound receiver address and loopback only'});}
  // Only short-segment startup consumes this independent EOF evidence. A full
  // playback must not wait for an audio-only full scan of a broken legacy index;
  // long-stream EOF validation below retains its existing header endpoint gate.

@@ -18,7 +18,7 @@ const require=createRequire(import.meta.url);
 const Packet=require('aribts/lib/packet') as new(b:Buffer)=>{decode():{PID:number;payload_unit_start_indicator:number;data_byte?:Buffer}};
 export interface JitStats {packets:number;audioFrames:number;videoPictures:number;pcrIntervals:number;maxPcrMs:number;ttsWraps:number;firstPcr?:number;lastPcr?:number;firstVideoPts?:number;lastVideoPts?:number;firstAudioPts?:number;lastAudioPts?:number;lastAudioFramePts?:number;minVideoDelta?:number;maxHeldBytes:number}
 export const newJitStats=():JitStats=>({packets:0,audioFrames:0,videoPictures:0,pcrIntervals:0,maxPcrMs:0,ttsWraps:0,maxHeldBytes:0});
-export interface JitSourceTransforms {videoOnly?:boolean;cameraTsTimeline?:boolean;avcFrameRate?:AvcFrameRate;mainMux12?:boolean;audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;normalizeAudioClock?:number;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
+export interface JitSourceTransforms {videoOnly?:boolean;cameraTsTimeline?:boolean;avcFrameRate?:AvcFrameRate;mainMux12?:boolean;cameraFieldRate?:boolean;audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;normalizeAudioClock?:number;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
 export function jitArguments(source:string,minimumTicks:number,seconds:number,seek?:JitSeekPlan,clock?:QuantizedTimingPolicy,encoderNominalRate?:string,transforms:JitSourceTransforms={}){
  assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0&&seconds>0&&Number.isFinite(seconds));
  // A fixed output grid enforces the removal interval itself. Thinning source
@@ -93,7 +93,8 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
  }
  if(transforms.fullRange){a[a.indexOf('-vf')+1]=a[a.indexOf('-vf')+1].replace('flags=lanczos','flags=lanczos:in_range=pc:out_range=tv');a.splice(a.indexOf('-f'),0,'-color_range','tv');}
  if(transforms.hdrNormalization){const vf=a.indexOf('-vf')+1,at=a[vf].indexOf('scale=');assert.ok(fixedGrid&&at>=0&&!transforms.fullRange&&!transforms.deinterlace,'HDR requires the common progressive AVC contract');a[vf]=a[vf].slice(0,at)+hdrSpatialFilter(transforms.hdrNormalization);a.splice(a.indexOf('-f'),0,'-map_metadata','-1','-map_chapters','-1','-color_range','tv','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709');}
- const deinterlace=transforms.deinterlace?'bwdif=mode=send_frame:parity=auto:deint=all,':'';
+ if(transforms.cameraFieldRate)assert.ok(highGrid&&transforms.cameraTsTimeline&&transforms.deinterlace);
+ const deinterlace=transforms.deinterlace?`bwdif=mode=${transforms.cameraFieldRate?'send_field':'send_frame'}:parity=auto:deint=all,`:'';
  const audit=(transforms.hdrNormalization?'sidedata=mode=delete,':'')+'showinfo=checksum=0,';
  a[a.indexOf('-vf')+1]=(transforms.receiverCfr===COMMON_AVC_CFR?deinterlace+audit:audit+deinterlace)+a[a.indexOf('-vf')+1];
  if(transforms.receiverCfr){

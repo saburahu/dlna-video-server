@@ -61,6 +61,7 @@ export function avcHighRateCandidate(probe:any):boolean {
 }
 
 export function avcHighRateEligible(probe:any):boolean {
+ if(cameraTsInput(probe))return probe.cameraFieldObservation?.state==='observed';
  if(!avcHighRateCandidate(probe))return false;
  if(observedProgressive60Cadence(probe.displayCadence))return true;
  const rate=headerFrameRate(singleVideo(probe)?.r_frame_rate),e=probe.displayCadence;

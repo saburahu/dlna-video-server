@@ -13,7 +13,8 @@ import {createMpeg2TrialSettings} from './mpeg2-trial-settings.js';
 import {mpeg2TrialState,type ReceiverMpeg2Trial} from './receiver-mpeg2-trial.js';
 import {MPEG2_TEMPORAL_FIELDS_POLICY,mpeg2CadenceReady,mpeg2FieldSelection,mpeg2InputDiagnostics,mpeg2InputEligibility,mpeg2TemporalFieldsPolicy,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
 import {avcHighRateCandidate,avcHighRateEligible,commonAvcCadence,COMMON_AVC_CFR} from './compatible-container-cfr.js';
-import {cameraTsClassification,cameraTsFilename,cameraTsInput,cameraTsPlaybackProbe} from './camera-ts-input.js';
+import {cameraTsClassification,cameraTsFilename,cameraTsInput,cameraTsPlaybackProbe,cameraTsSeek} from './camera-ts-input.js';
+import {createCameraFieldObserver} from './camera-temporal-fields.js';
 import {cadenceCandidate,resolvedDisplayCadence,type DisplayCadenceEvidence} from './display-cadence.js';
 import {automaticWmaProInput} from './automatic-wmapro-input.js';
 import type {ReceiverH264AviCfrTrial} from './receiver-h264-avi-cfr-trial.js';
@@ -201,6 +202,7 @@ export function avc5994CompatibilityInput(config:Parameters<typeof createJitServ
 /** Opt-in sources only. Runtime objects are client/resource scoped, never a global transcoder. */
 export function createExperimentalJit(directory: string, trace: JitTrace, overrides: Partial<Dependencies> = {}) {
   const hdrHost=hdrHostCapability();
+  const observeCameraFields=process.env.PT3_AVC_CAMERA_FIELDS==='1'?createCameraFieldObserver():undefined;
   const deps = { inspect: inspectJitMetadata, capability: acquireCapability, createRuntime: createJitServer, timing:chooseJitTiming, checkpoints:seekCheckpoints, resolveSeek:resolveJitSeek,
     devices: async () => await readShadowJson<RegisteredDmp[]>(path.join(shadowDirectory(), 'devices.json')) ?? [], ...overrides };
   const baseRuntime=deps.createRuntime;
@@ -495,6 +497,11 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           stage('CATALOG_DECISION_CONFIRMED',{strategy:actual.execution.strategy,transforms:actual.execution.transforms,targetProfile:p.targetProfile,verification:actual.verification});
         }
         const authorization=avcState(p,cap);
+        if(observeCameraFields&&authorization.enabled&&!mpeg2Target&&cameraTsInput(playbackProbe)){
+          playbackProbe.cameraFieldObservation=await observeCameraFields(entry.fingerprint,preparationSignal());
+          check();
+          stage('AVCHD_FIELD_OBSERVATION',playbackProbe.cameraFieldObservation);
+        }
         if(authorization.enabled&&avcHighRateEligible(playbackProbe))assert.equal(cap.implementation?.fingerprint,selected.capability.implementation?.fingerprint,'Current AVC endpoint differs from the Browse binding');
         const receiverCfr=commonAvcCadence(playbackProbe,!isMpeg2JitTarget(selected.profile),authorization.enabled);
         const dual=selectDualAudio(p.dualAudioPermissions,cap,inspected.probe,p.targetProfile,isMpeg2JitTarget(selected.profile),!!p._admission?.binding,entry.fingerprint,receiverCfr,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').dualAudio);
@@ -524,7 +531,8 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
             const seekTiming=highProfile?highProfile.video.value.timing:timing;
             const minimum = minimumRemovalTicks(seekTiming.constraint).minimumTicks;
             const timeBase=seekTrackTimeBase(inspected.probe);
-            const seek = mpeg2 ? mpeg2Seek(range.start) :
+            const seek = mpeg2 ? mpeg2Seek(range.start) : cameraTsInput(playbackProbe)
+              ? cameraTsSeek(range.start,minimum,highProfile?'60000/1001':'30000/1001') :
               usesBoundedAudioGridSeek(playbackProbe,receiverCfr===COMMON_AVC_CFR)
                ? await boundedGridSeek(entry.fingerprint.path,range.start,duration,minimum,AbortSignal.any([AbortSignal.timeout(8000),...(preparationSignal()?[preparationSignal()!]:[])]),timeBase)
                : await deps.resolveSeek(entry.fingerprint.path, await deps.checkpoints(entry.fingerprint.path, minimum, snapshotHash(JSON.stringify(highProfile?{timing:seekTiming,avcFrameRate:'60000/1001'}:chosen.clock?{timing,clock:chosen.clock}:timing)),undefined,undefined,chosen.clock,preparationSignal(),Math.min(duration,range.start+3),timeBase), range.start,preparationSignal(),timeBase);
