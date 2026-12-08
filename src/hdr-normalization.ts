@@ -18,16 +18,36 @@ export function hdrHostCapability(value=process.env.PT3_HDR_RUNTIME_DIAGNOSTIC):
 }
 export const HDR_HOST_UNAVAILABLE='hdr-host-unavailable';
 
-export function selectHdrAmf(host:HdrHostCapability|undefined,plan:HdrNormalizationPlan|undefined,rate:string|undefined){
- return host?.ready===true&&host.acceleration===HDR_AMF_RECIPE&&rate==='60000/1001'&&
-  !!plan?.highRateInput&&plan.amfGeometry===true;
+type HdrCompatibilityReason = 'host-capability-unavailable' | 'host-not-ready' | 'no-probed-acceleration' |
+  'vulkan-width-outside-verified-range' | 'amf-cadence-outside-verified-range' | 'amf-geometry-outside-verified-range';
+
+type HdrExecutionRoute =
+  | { acceleration: HdrAcceleration; recipe: HdrAcceleration; reason: 'input-within-probed-route-scope' }
+  | { acceleration?: undefined; recipe: 'vulkan-two-process-compatibility'; reason: HdrCompatibilityReason };
+
+/** Select the existing execution route and preserve the reason for runtime diagnostics. */
+export function hdrExecutionRoute(host:HdrHostCapability|undefined,plan:HdrNormalizationPlan|undefined,rate:string|undefined):HdrExecutionRoute|undefined {
+ if(plan?.version!=='hlg1000-sdr203-bt2446a-v2a')return;
+ const compatibility=(reason:HdrCompatibilityReason):HdrExecutionRoute=>({recipe:'vulkan-two-process-compatibility',reason});
+ if(!host)return compatibility('host-capability-unavailable');
+ if(!host.ready)return compatibility('host-not-ready');
+ const accelerated=(acceleration:HdrAcceleration):HdrExecutionRoute=>({acceleration,recipe:acceleration,reason:'input-within-probed-route-scope'});
+ if(host.acceleration===HDR_VULKAN_RECIPE)
+  return plan.input.width<=3840?accelerated(HDR_VULKAN_RECIPE):compatibility('vulkan-width-outside-verified-range');
+ if(host.acceleration===HDR_AMF_RECIPE){
+  if(rate!=='60000/1001'||!plan.highRateInput)return compatibility('amf-cadence-outside-verified-range');
+  if(!plan.amfGeometry)return compatibility('amf-geometry-outside-verified-range');
+  return accelerated(HDR_AMF_RECIPE);
+ }
+ return compatibility('no-probed-acceleration');
 }
 
 export function selectHdrAcceleration(host:HdrHostCapability|undefined,plan:HdrNormalizationPlan|undefined,rate:string|undefined):HdrAcceleration|undefined {
- // The validated direct-decode envelope is UHD; wider inputs retain compatibility handling.
- if(host?.ready&&host.acceleration===HDR_VULKAN_RECIPE&&plan?.version==='hlg1000-sdr203-bt2446a-v2a'&&plan.input.width<=3840)
-  return HDR_VULKAN_RECIPE;
- if(selectHdrAmf(host,plan,rate))return HDR_AMF_RECIPE;
+ return hdrExecutionRoute(host,plan,rate)?.acceleration;
+}
+
+export function selectHdrAmf(host:HdrHostCapability|undefined,plan:HdrNormalizationPlan|undefined,rate:string|undefined){
+ return selectHdrAcceleration(host,plan,rate)===HDR_AMF_RECIPE;
 }
 
 export interface HdrNormalizationPlan {

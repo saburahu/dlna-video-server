@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {hdrHostCapability,hdrNormalizationPlan,hdrSpatialFilter,selectHdrAmf,selectHdrAcceleration} from '../src/hdr-normalization.js';
+import {hdrExecutionRoute,hdrHostCapability,hdrNormalizationPlan,hdrSpatialFilter,selectHdrAmf,selectHdrAcceleration} from '../src/hdr-normalization.js';
 import {HDR_AMF_RECIPE,HDR_VULKAN_RECIPE,hdrAmfArguments,hdrVulkanArguments,hdrPipelineArguments} from '../src/hdr-jit-pipeline.js';
 import {jitArguments} from '../src/jit-stream.js';import {COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
 const probe={streams:[{codec_type:'video',codec_name:'hevc',profile:'Main 10',pix_fmt:'yuv420p10le',width:3840,height:2160,sample_aspect_ratio:'1:1',field_order:'progressive',r_frame_rate:'24000/1001',avg_frame_rate:'24000/1001',color_range:'tv',color_space:'bt2020nc',color_primaries:'bt2020',color_transfer:'arib-std-b67'},{codec_type:'audio',codec_name:'aac',profile:'LC',channels:2,channel_layout:'stereo',sample_rate:'48000'}]};
@@ -72,4 +72,24 @@ test('Vulkan direct retains the common seek, audio and TS arguments and selects 
   const comparable=result.slice();comparable[comparable.indexOf('-vf')+1]=variant[vf];comparable.splice(comparable.indexOf('-init_hw_device'),10);comparable.splice(comparable.indexOf('-nostats'),1);assert.deepEqual(comparable,variant);
  }
 
+});
+
+test('HDR diagnostics distinguish host capability, validated envelope and input geometry',()=>{
+ const p=hdrNormalizationPlan(probe)!;
+ assert(p);
+ assert.equal(hdrExecutionRoute(undefined,undefined,undefined),undefined);
+ for(const [host,plan,rate,recipe,reason] of [
+  [undefined,p,undefined,'vulkan-two-process-compatibility','host-capability-unavailable'],
+  [{ready:false},p,undefined,'vulkan-two-process-compatibility','host-not-ready'],
+  [{ready:true},p,undefined,'vulkan-two-process-compatibility','no-probed-acceleration'],
+  [{ready:true,acceleration:HDR_VULKAN_RECIPE},p,undefined,HDR_VULKAN_RECIPE,'input-within-probed-route-scope'],
+  [{ready:true,acceleration:HDR_VULKAN_RECIPE},{...p,input:{...p.input,width:4096}},undefined,'vulkan-two-process-compatibility','vulkan-width-outside-verified-range'],
+  [{ready:true,acceleration:HDR_AMF_RECIPE},p,undefined,'vulkan-two-process-compatibility','amf-cadence-outside-verified-range'],
+  [{ready:true,acceleration:HDR_AMF_RECIPE},{...p,highRateInput:true,amfGeometry:undefined},'60000/1001','vulkan-two-process-compatibility','amf-geometry-outside-verified-range'],
+  [{ready:true,acceleration:HDR_AMF_RECIPE},{...p,highRateInput:true,amfGeometry:true},'60000/1001',HDR_AMF_RECIPE,'input-within-probed-route-scope'],
+ ] as const){
+  const route=hdrExecutionRoute(host,plan,rate);
+  assert.equal(route?.recipe,recipe);
+  assert.equal(route?.reason,reason);
+ }
 });
