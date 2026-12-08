@@ -1,3 +1,4 @@
+import {hardwareVideoInputArguments,sdrHardwareArguments,sdrResizeTrialSurface} from '../src/video-processing-stage.js';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {hdrExecutionRoute,hdrHostCapability,hdrNormalizationPlan,hdrSpatialFilter,selectHdrAmf,selectHdrAcceleration} from '../src/hdr-normalization.js';
 import {HDR_AMF_RECIPE,HDR_VULKAN_RECIPE,hdrAmfArguments,hdrVulkanArguments,hdrPipelineArguments} from '../src/hdr-jit-pipeline.js';
@@ -91,5 +92,36 @@ test('HDR diagnostics distinguish host capability, validated envelope and input 
   const route=hdrExecutionRoute(host,plan,rate);
   assert.equal(route?.recipe,recipe);
   assert.equal(route?.reason,reason);
+ }
+});
+
+test('SDR hardware trials replace only the spatial stage and preserve the existing output contract',()=>{
+ const base=jitArguments('test.mp4',1407,8,undefined,undefined,undefined,{receiverCfr:COMMON_AVC_CFR,avcFrameRate:'60000/1001'});
+ const filter=base[base.indexOf('-vf')+1];
+ for(const [input,pattern] of [
+  [{surface:'amf'}, /vpp_amf=.*format=p010le,hwdownload,format=p010le/],
+  [{surface:'vulkan',device:'sdr'}, /libplacebo=.*hwdownload,format=yuv420p/],
+  [{surface:'cuda',device:'sdr'}, /scale_cuda=.*hwdownload,format=nv12/],
+  [{surface:'qsv',device:'sdr'}, /vpp_qsv=.*hwdownload,format=nv12/],
+ ] as const){
+  const next=sdrHardwareArguments(base,input,'p010le');
+  const i=next.indexOf('-vf')+1;
+  assert.match(next[i],pattern);
+  assert.ok(next[i].startsWith(filter.slice(0,filter.indexOf('scale='))));
+  next[i]=filter;
+  next.splice(next.indexOf('-copyts')-hardwareVideoInputArguments(input).length,hardwareVideoInputArguments(input).length);
+  assert.deepEqual(next.slice(1),base);
+ }
+ const complex=base.slice();
+ complex[base.indexOf('-vf')+1]='transpose=clock,'+filter;
+ assert.throws(()=>sdrHardwareArguments(complex,{surface:'amf'},'p010le'));
+});
+
+test('SDR trial matches verified geometry and pixel facts independently of API',()=>{
+ const facts={codec:'hevc',profile:'Main 10',pixelFormat:'yuv420p10le',width:3840,height:2160,progressive:true,limitedBt709:true,squarePixels:true,rotated:false};
+ assert.equal(sdrResizeTrialSurface(facts),'p010le');
+ assert.equal(sdrResizeTrialSurface({...facts,profile:'Main',pixelFormat:'yuv420p'}),'nv12');
+ for(const x of [{pixelFormat:'yuv422p10le'},{rotated:true},{limitedBt709:false},{progressive:false},{width:1920},{squarePixels:false}]){
+  assert.equal(sdrResizeTrialSurface({...facts,...x}),undefined);
  }
 });

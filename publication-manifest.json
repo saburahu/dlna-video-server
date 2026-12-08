@@ -311,6 +311,7 @@
     "src/verify-automatic-jit-http.ts",
     "src/verify-container-direct.ts",
     "src/verify-jit-concurrency.ts",
+    "src/video-processing-stage.ts",
     "src/virtual-folders.ts",
     "src/webp-metadata.ts",
     "src/wma-input-permission.ts",

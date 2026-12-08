@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {amfResize,withHardwareVideoStage} from './video-processing-stage.js';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {PassThrough} from 'node:stream';
 import {FfmpegLogLines} from './ffmpeg-log-lines.js';
@@ -15,25 +16,20 @@ export const HDR_VULKAN_RECIPE='vulkan-video-lanczos-v1';
 export type HdrAcceleration=typeof HDR_AMF_RECIPE|typeof HDR_VULKAN_RECIPE;
 
 export function hdrVulkanArguments(base:readonly string[]){
- const args=[...base],input=args.indexOf('-copyts'),vf=args.indexOf('-vf')+1;
- assert(input>=0&&vf>input&&args[vf].includes('libplacebo=')&&args[vf].includes(',pad='));
- // Keep HDR frames on the decoding device. CPU geometry after tone mapping and
- // the software encoder receive the same 8-bit SDR format as before.
- args[vf]=args[vf].replace(/,transpose=(c?clock)(?=,)/g,',transpose_vulkan=$1')
-  .replace(',hflip,vflip,',',flip_vulkan,').replace(',pad=',',hwdownload,format=yuv420p,pad=');
- args.splice(input,0,'-init_hw_device','vulkan=hdr:0','-filter_hw_device','hdr',
-  '-hwaccel','vulkan','-hwaccel_device','hdr','-hwaccel_output_format','vulkan');
- return args.includes('-nostats')?args:['-nostats',...args];
+ return withHardwareVideoStage(base,{surface:'vulkan',device:'hdr'},filter=>{
+  assert.ok(filter.includes('libplacebo=')&&filter.includes(',pad='));
+  return filter.replace(/,transpose=(c?clock)(?=,)/g,',transpose_vulkan=$1')
+   .replace(',hflip,vflip,',',flip_vulkan,').replace(',pad=',',hwdownload,format=yuv420p,pad=');
+ });
 }
 
 export function hdrAmfArguments(base:readonly string[]){
- const args=[...base],input=args.indexOf('-copyts'),vf=args.indexOf('-vf')+1;
- assert(input>=0&&vf>input&&args[vf].includes('libplacebo=w=1920:h=1080:'));
- args[vf]='vpp_amf=w=1920:h=1080:format=p010le,hwdownload,format=p010le,'+
-  args[vf].replace('upscaler=lanczos:downscaler=lanczos','upscaler=bilinear:downscaler=bilinear');
- // AMF owns the resize device. libplacebo initializes Vulkan for its own filter.
- args.splice(input,0,'-hwaccel','amf','-hwaccel_output_format','amf');
- return args.includes('-nostats')?args:['-nostats',...args];
+ return withHardwareVideoStage(base,{surface:'amf'},filter=>{
+  assert.ok(filter.includes('libplacebo=w=1920:h=1080:'));
+  // AMF owns the resize device. libplacebo initializes Vulkan for its own filter.
+  return amfResize(1920,1080,'p010le')+',hwdownload,format=p010le,'+
+   filter.replace('upscaler=lanczos:downscaler=lanczos','upscaler=bilinear:downscaler=bilinear');
+ });
 }
 
 /** NUT carries raw SDR pixels AND their original 90kHz presentation timestamps.
