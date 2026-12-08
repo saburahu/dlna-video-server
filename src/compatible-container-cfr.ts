@@ -1,6 +1,6 @@
 import {avcSdrPixelConversion} from './jit-input-video.js';
 import {hdrNormalizationPlan,hdrObservedHighCfr} from './hdr-normalization.js';
-import {headerFrameRate,observedAvcSampling,observedProgressive60Cadence,resolvedDisplayCadence,singleVideo} from './display-cadence.js';
+import {headerFrameRate,nominalAvc60,observedAvcSampling,observedProgressive60Cadence,resolvedDisplayCadence,singleVideo} from './display-cadence.js';
 import {cameraTsInput} from './camera-ts-input.js';
 import {displayGeometry} from './display-geometry.js';
 /** Video cadence eligibility for the measured container/decoder combinations.
@@ -51,7 +51,7 @@ export function avcHighRateCandidate(probe:any):boolean {
  const hasAudio=probe.streams.some((stream:any)=>stream.codec_type==='audio');
  const progressive=video?.field_order==='progressive'||(oriented||avcSdrPixelConversion(video))&&video?.codec_name==='hevc'&&!video.field_order&&probe.inputPictureStructure==='frame-sequence';
  return !!video && rate!==undefined && average!==undefined && average>=55 &&
-  (rate===60000/1001||rate===60 ? average<=61 : oriented&&rate>60&&average>61) &&
+  (nominalAvc60(rate,headerFrameRate(video.time_base)) ? average<=61 : oriented&&rate>60&&average>61) &&
   ['h264','hevc'].includes(video.codec_name)&&progressive&&(video.pix_fmt==='yuv420p'||video.pix_fmt==='yuvj420p'&&video.color_range==='pc'||avcSdrPixelConversion(video)) &&
   ['tv','pc'].includes(video.color_range)&&[video.color_space,video.color_primaries,video.color_transfer].every(value=>value==='bt709') &&
   (oriented||!video.tags?.rotate&&!video.side_data_list?.some((item:any)=>/display matrix/i.test(item.side_data_type??''))) &&
@@ -64,8 +64,10 @@ export function avcHighRateCandidate(probe:any):boolean {
 export function avcHighRateEligible(probe:any):boolean {
  if(cameraTsInput(probe))return probe.cameraFieldObservation?.state==='observed';
  if(!avcHighRateCandidate(probe))return false;
- if(observedProgressive60Cadence(probe.displayCadence))return true;
- const rate=headerFrameRate(singleVideo(probe)?.r_frame_rate),e=probe.displayCadence;
+ const e=probe.displayCadence;
+ // When available, the phase fit takes precedence over the local interval bands.
+ if(e?.quantized60??observedProgressive60Cadence(e))return true;
+ const rate=headerFrameRate(singleVideo(probe)?.r_frame_rate);
  return !!(rate&&rate>60&&verifiedOrientedMov(probe)&&observedAvcSampling(e)&&e.timing==='dense'&&
   e.frames>=90&&e.intervals?.dense===e.frames-1&&(e.frames-1)/e.spanSeconds>61);
 }

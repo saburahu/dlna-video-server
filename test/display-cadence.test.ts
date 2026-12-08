@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {classifyDisplayCadence, needsCadenceRefresh} from '../src/display-cadence.js';
+import {classifyDisplayCadence, needsCadenceRefresh, observedProgressive60Cadence} from '../src/display-cadence.js';
 import {avcHighRateCandidate,avcHighRateEligible,COMMON_AVC_CFR,commonAvcCadence} from '../src/compatible-container-cfr.js';
 import {jitArguments} from '../src/jit-stream.js';
 import {mpeg2FieldSelection,mpeg2TemporalFieldsPolicy} from '../src/mpeg2-input-scope.js';
@@ -24,6 +24,41 @@ test('known progressive SDR uses the high AVC grid only with bounded decoded cad
     for(const delta of [{field_order:'tt'},{color_transfer:'unknown'},{pix_fmt:'yuv422p'}]){
       assert(!avcHighRateEligible({...observed,streams:[{...video,...delta},probe.streams[1]]}));
     }
+  }
+});
+
+test('a coarse timestamp clock can prove a high-rate grid across containers',()=>{
+  const video={codec_type:'video',codec_name:'h264',field_order:'progressive',pix_fmt:'yuv420p',
+    color_range:'tv',color_space:'bt709',color_primaries:'bt709',color_transfer:'bt709',
+    time_base:'1/1000',r_frame_rate:'19001/317',avg_frame_rate:'19001/317'};
+  const frames=Array.from({length:96},(_,i)=>({pts:Math.round(i*1001/60+21)/1000,progressive:true}));
+  const prior=classifyDisplayCadence(frames);
+  const rounded=classifyDisplayCadence(frames,.001);
+  assert.equal(rounded.quantized60,true);
+  const vfr=classifyDisplayCadence(frames.map((frame,i)=>({...frame,pts:frame.pts+(i>=32&&i<64?.003:0)})),.001);
+  assert.equal(vfr.quantized60,false);
+  const gap=classifyDisplayCadence(frames.map((frame,i)=>({...frame,pts:frame.pts+(i>=65?.033:0)})),.001);
+  assert.equal(gap.quantized60,false);
+  const fps50=classifyDisplayCadence(frames.map((frame,i)=>({...frame,pts:i/50})),.001);
+  assert.equal(fps50.quantized60,false);
+  const localBandVfr=classifyDisplayCadence(frames.map((frame,i)=>({...frame,
+    pts:(Math.min(i,48)*55+Math.max(0,i-48)*56)*.0003})),.0003);
+  assert(observedProgressive60Cadence(localBandVfr));
+  assert.equal(localBandVfr.quantized60,false);
+  const fineClock={format:{format_name:'matroska'},streams:[{...video,time_base:'3/10000',r_frame_rate:'60000/1001'}],
+    displayCadence:localBandVfr};
+  assert(!avcHighRateEligible(fineClock));
+  for (const format_name of ['mov,mp4','matroska,webm']) {
+    const probe={format:{format_name},streams:[video,{codec_type:'audio'}]};
+    assert(avcHighRateCandidate(probe));
+    assert(!avcHighRateEligible({...probe,displayCadence:prior}));
+    assert(needsCadenceRefresh({...probe,displayCadence:prior}));
+    assert(!needsCadenceRefresh({...probe,displayCadence:rounded}));
+    assert(!needsCadenceRefresh({...probe,displayCadence:vfr}));
+    assert(avcHighRateEligible({...probe,displayCadence:rounded}));
+    assert(!avcHighRateEligible({...probe,displayCadence:vfr}));
+    assert(!avcHighRateEligible({...probe,displayCadence:gap}));
+    assert(!avcHighRateEligible({...probe,displayCadence:fps50}));
   }
 });
 

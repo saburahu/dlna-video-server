@@ -17,6 +17,8 @@ export interface DisplayCadenceEvidence {
   timing?: 'regular' | 'bounded-vfr' | 'dense' | 'duplicate' | 'reversed' | 'gap' |
     'interlaced' | 'missing-pts' | 'short' | 'outside-envelope' | 'unavailable';
   field5994?: Field5994Evidence;
+  /** Whether the bounded sample fits a 59.94/60 grid at its decoded PTS precision. */
+  quantized60?: boolean;
   intervals?: {approximate: Partial<Record<'24'|'30'|'50'|'60'|'120'|'other',number>>; dense:number; longestDenseRun:number};
 }
 
@@ -39,7 +41,15 @@ export function cadenceCandidate(probe: any): boolean {
 }
 
 export function needsCadenceRefresh(probe: any): boolean {
-  return cadenceCandidate(probe) && probe.displayCadence?.version !== 1;
+  if (!cadenceCandidate(probe)) return false;
+  const evidence = probe.displayCadence as DisplayCadenceEvidence | undefined;
+  if (evidence?.version !== 1) return true;
+  const video = singleVideo(probe);
+  const tick = headerFrameRate(video?.time_base);
+  const rate = headerFrameRate(video?.r_frame_rate);
+  return !evidence.failure && evidence.frames >= 90 && evidence.cadence === 'high' &&
+    evidence.timing === 'dense' && evidence.quantized60 === undefined && !observedProgressive60Cadence(evidence) &&
+    isCoarseVideoTimestampTick(tick) && nominalAvc60(rate, tick);
 }
 
 export function needsMpeg2CadenceDetail(evidence?: DisplayCadenceEvidence) {
@@ -48,6 +58,34 @@ export function needsMpeg2CadenceDetail(evidence?: DisplayCadenceEvidence) {
 
 export function needsMpeg2FieldDetail(evidence?: DisplayCadenceEvidence) {
   return evidence?.version===1&&evidence.cadence==='high'&&!evidence.failure&&!evidence.field5994;
+}
+
+// Above the legacy 60p interval band, normal timestamp rounding can put
+// consecutive intervals outside that band. Keep the phase test well below
+// one frame, even for a source with a coarse timestamp clock.
+function isCoarseVideoTimestampTick(tick: number | undefined): tick is number {
+  return tick !== undefined && tick > .015 / 60 && tick <= .002;
+}
+
+export function nominalAvc60(rate: number | undefined, tick: number | undefined): boolean {
+  if (rate === undefined) return false;
+  return rate === 60000 / 1001 || rate === 60 || isCoarseVideoTimestampTick(tick) &&
+    (Math.abs(rate - 60000 / 1001) <= .01 || Math.abs(rate - 60) <= .01);
+}
+
+/** Rounded timestamps on one grid share a phase interval. Check its
+ * intersection across the sample, so local rounding cannot hide drift. */
+function quantized60Grid(frames: readonly {pts:number}[], tick: number): boolean {
+  return [1001 / 60000, 1 / 60].some(period => {
+    const first = frames[0].pts;
+    let minimum = 0, maximum = 0;
+    for (let i = 1; i < frames.length; i++) {
+      const phase = frames[i].pts - first - i * period;
+      minimum = Math.min(minimum, phase);
+      maximum = Math.max(maximum, phase);
+    }
+    return maximum - minimum <= tick + 1e-8;
+  });
 }
 
 const fieldPeriod=1001/60000;
@@ -98,7 +136,7 @@ export function observedProgressive60Cadence(e?: DisplayCadenceEvidence): boolea
 }
 
 /** Inspect decoded presentation times. Pixel equality carries no timing evidence. */
-export function classifyDisplayCadence(frames: readonly {pts: number; progressive: boolean}[]): DisplayCadenceEvidence {
+export function classifyDisplayCadence(frames: readonly {pts: number; progressive: boolean}[], secondsPerTick?: number): DisplayCadenceEvidence {
   const spanSeconds = frames.length > 1 ? frames.at(-1)!.pts - frames[0].pts : 0;
   const result: DisplayCadenceEvidence = {version: 1, cadence: 'unknown', frames: frames.length, spanSeconds: Math.max(0, spanSeconds || 0)};
   let high = false;
@@ -127,6 +165,9 @@ export function classifyDisplayCadence(frames: readonly {pts: number; progressiv
   }
   if(frames.length>1)result.intervals={approximate,dense:denseCount,longestDenseRun};
   if(high)result.field5994=fieldEvidence(frames);
+  if (high && frames.length >= 90 && frames.length <= 96 && isCoarseVideoTimestampTick(secondsPerTick)) {
+    result.quantized60 = quantized60Grid(frames, secondsPerTick);
+  }
   if (high) return {...result, cadence: 'high',timing:'dense'};
   const rate = (frames.length - 1) / spanSeconds;
   if (spanSeconds >= 1 && rate >= 22.5 && rate <= 31 && irregular <= Math.max(2, Math.floor(frames.length * 0.05))) {
@@ -154,7 +195,7 @@ export async function observeOpeningCadence(file: string, signal?: AbortSignal, 
       if (records.every((record, index) => Number(record[1]) === index)) {
         return classifyDisplayCadence(records.map(record => ({
           pts: Number(record[2]) * secondsPerTick, progressive: record[3] === 'P',
-        })));
+        })), secondsPerTick);
       }
     }
   } catch (error) {
