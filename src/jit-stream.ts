@@ -101,13 +101,16 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
    assert.ok(['receiver-cfr-30000-1001-v1','receiver-wmv3-cfr-30000-1001-trial-v1','receiver-h264-avi-cfr-30000-1001-trial-v1',COMPATIBLE_CONTAINER_CFR,COMMON_AVC_CFR].includes(transforms.receiverCfr));
   assert.ok(!clock,'Receiver CFR and source clock reconstruction are distinct policies');
   const start=receiverCfrFirstTick(seek?.firstVideoTicks??0,frameRate)/90000;
-  const fps=seek?`fps=${frameRate}:round=near:start_time=${start}`:`fps=${frameRate}:round=near`;
+  // The bob filter supplied one timed picture per field already. Resampling
+  // that exact grid can discard the final field at EOF.
+  const sampling=transforms.cameraFieldRate?'settb=1001/60000'
+    :seek?`fps=${frameRate}:round=near:start_time=${start}`:`fps=${frameRate}:round=near`;
   if(fixedGrid){
    // Keep the decoded-PTS audit and seek gates before sampling. Bound spatial
    // work by the output rate, including a later dense section of a low-fps input.
    const vf=a.indexOf('-vf')+1,spatial=transforms.hdrNormalization?'libplacebo=':'scale=';assert.ok(a[vf].includes(spatial),'CFR spatial stage');
-   a[vf]=a[vf].replace(spatial,fps+','+spatial)+`,trim=end=${seconds}`;
-  }else a[a.indexOf('-vf')+1]+=','+fps+`,trim=end=${seconds}`;
+   a[vf]=a[vf].replace(spatial,sampling+','+spatial)+`,trim=end=${seconds}`;
+  }else a[a.indexOf('-vf')+1]+=','+sampling+`,trim=end=${seconds}`;
  }
  if(highGrid){
   const recipe=AVC_5994_JIT;

@@ -33,5 +33,6 @@ test('field-rate camera plan shares AVC media origin, audio trim and the selecte
     assert.ok(args.includes('-start_at_zero'));
     const graph=args[args.indexOf('-vf')+1];
     assert.ok(graph.startsWith('bwdif=mode=send_field:parity=auto:deint=all,showinfo=checksum=0,'));
-    assert.ok(graph.includes('fps=60000/1001'));
+    assert.match(graph,/settb=1001\/60000/);
+    assert.doesNotMatch(graph,/\bfps=/);
 });
