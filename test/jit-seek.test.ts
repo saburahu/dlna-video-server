@@ -52,3 +52,12 @@ test('Seek reuses only an unambiguous MOV/MP4 track timescale',()=>{
  }
  assert.equal(seekTrackTimeBase({...probe,format:{format_name:'mpegts'}}),undefined);
 });
+
+test('Seek reuses a non-ISO video clock only when the bounded decode and track metadata agree',()=>{
+ const video={codec_type:'video',time_base:'1/1000'};
+ const probe={format:{format_name:'matroska,webm'},streams:[video],displayCadence:{decodedTimeBase:'1/1000'}};
+ assert.equal(seekTrackTimeBase(probe),'1/1000');
+ assert.equal(seekTrackTimeBase({...probe,displayCadence:{quantized60:true}}),undefined);
+ assert.equal(seekTrackTimeBase({...probe,displayCadence:{decodedTimeBase:'1/90000'}}),undefined);
+ assert.equal(seekTrackTimeBase({...probe,streams:[video,video]}),undefined);
+});

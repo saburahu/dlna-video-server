@@ -19,6 +19,8 @@ export interface DisplayCadenceEvidence {
   field5994?: Field5994Evidence;
   /** Whether the bounded sample fits a 59.94/60 grid at its decoded PTS precision. */
   quantized60?: boolean;
+  /** Clock observed at the bounded decoded video filter input. */
+  decodedTimeBase?: string;
   intervals?: {approximate: Partial<Record<'24'|'30'|'50'|'60'|'120'|'other',number>>; dense:number; longestDenseRun:number};
 }
 
@@ -193,9 +195,13 @@ export async function observeOpeningCadence(file: string, signal?: AbortSignal, 
     if (secondsPerTick !== undefined) {
       const records = [...stderr.matchAll(/\bn:\s*(\d+)\s+pts:\s*(\S+)[^\r\n]*?\bi:(\S)/g)].slice(0, maximumFrames);
       if (records.every((record, index) => Number(record[1]) === index)) {
-        return classifyDisplayCadence(records.map(record => ({
+        const evidence = classifyDisplayCadence(records.map(record => ({
           pts: Number(record[2]) * secondsPerTick, progressive: record[3] === 'P',
         })), secondsPerTick);
+        if (evidence.timing === 'regular' || evidence.timing === 'dense' || evidence.timing === 'bounded-vfr') {
+          evidence.decodedTimeBase = timeBase?.[1];
+        }
+        return evidence;
       }
     }
   } catch (error) {

@@ -535,7 +535,7 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           if (range.start > 0) {
             const seekTiming=highProfile?highProfile.video.value.timing:timing;
             const minimum = minimumRemovalTicks(seekTiming.constraint).minimumTicks;
-            const timeBase=seekTrackTimeBase(inspected.probe);
+            const timeBase=seekTrackTimeBase(playbackProbe);
             const seek = mpeg2 ? mpeg2Seek(range.start) : cameraTsInput(playbackProbe)
               ? cameraTsSeek(range.start,minimum,highProfile?'60000/1001':'30000/1001') :
               usesBoundedAudioGridSeek(playbackProbe,receiverCfr===COMMON_AVC_CFR)

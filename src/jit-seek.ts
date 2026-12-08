@@ -23,14 +23,15 @@ export function seekPacketPicture(f:Readonly<Record<string,string|undefined>>,sc
 /** Packet timestamps only, bounded reorder queue; one picture/AU packet is required.
  * No video decode or encode. Fail closed if reorder exceeds bound/duplicate timestamps. */
 export class PacketTimelineError extends Error {}
-/** MOV/MP4 stores the video timescale in the track header. Reuse it only
- * when the existing fingerprinted probe identifies a single video track. */
+/** Reuse the fingerprinted clock for a single video track. A fixed MOV/MP4
+ * track clock is self-contained. Otherwise require independent decoded evidence. */
 export function seekTrackTimeBase(probe:any):string|undefined{
- if(!String(probe?.format?.format_name).split(',').some(kind=>kind==='mov'||kind==='mp4'))return;
- const video=probe.streams?.filter((stream:any)=>stream.codec_type==='video')??[];
+ const fixedTrackClock=String(probe?.format?.format_name).split(',').some(kind=>kind==='mov'||kind==='mp4');
+ const video=probe?.streams?.filter((stream:any)=>stream.codec_type==='video')??[];
  if(video.length!==1||video[0].disposition?.attached_pic||typeof video[0].time_base!=='string')return;
  const timeBase=video[0].time_base;
  if(!/^[1-9]\d*\/[1-9]\d*$/.test(timeBase)||!timeBase.split('/').map(Number).every(Number.isSafeInteger))return;
+ if(!fixedTrackClock&&probe.displayCadence?.decodedTimeBase!==timeBase)return;
  return timeBase;
 }
 export function packetPictures(source:string,interval?:string,signal?:AbortSignal,timeBase?:string){return sourcePictures(source,interval,false,signal,timeBase);}
