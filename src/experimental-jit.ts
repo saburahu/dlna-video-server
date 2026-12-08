@@ -317,8 +317,10 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
       v.maxDpbFrames < 1 || v.maxBitrate < 10e6 || v.maxCpbBits < 10e6 || t.framing !== 'jp-content-packet' || t.seek !== 'time' || t.profileName !== 'AVC_TS_JP_AAC_T')) return;
     if (!trial&&!parseSinkProtocolInfo(cap.sink).some(s=>s.protocol==='http-get'&&s.mime===profile.transport.value.mime&&s.profileName===profile.transport.value.profileName)) return;
     if (!trial&&!p.policy.observations.some(o => o.deviceId === cap.deviceId && o.sinkHash === cap.sinkHash && o.observation.profileId === p.targetProfile && o.observation.outcome === 'success' && o.observation.framing === 'jp-content-packet')) return;
-    const correction=commonAvcCadence(entry.lightweightProbe,!isMpeg2JitTarget(profile),avcState(p,cap).enabled);
-    const resourceDual=selectDualAudio(p.dualAudioPermissions,cap,entry.lightweightProbe,p.targetProfile,isMpeg2JitTarget(profile),!!p._admission?.binding,entry.fingerprint,correction,mpeg2Trial.dualAudio);
+    const avc=!isMpeg2JitTarget(profile);
+    const baseCorrection=commonAvcCadence(entry.lightweightProbe,avc);
+    const resourceDual=selectDualAudio(p.dualAudioPermissions,cap,entry.lightweightProbe,p.targetProfile,!avc,!!p._admission?.binding,entry.fingerprint,baseCorrection,mpeg2Trial.dualAudio);
+    const correction=baseCorrection??commonAvcCadence(entry.lightweightProbe,avc,!resourceDual.plan&&avcState(p,cap).enabled);
     if(isMpeg2JitTarget(profile)&&mpeg2ColorPlan(entry.lightweightProbe)&&
       entry.lightweightProbe.streams.filter((s:any)=>s.codec_type==='audio').length===2&&!resourceDual.plan){
       trace('MPEG2_INPUT_REJECTED',{sourceId:entry.objectId,reason:'normalized-source-requires-both-audio-tracks',audioReason:resourceDual.reason});return;
@@ -502,9 +504,12 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
           check();
           stage('AVCHD_FIELD_OBSERVATION',playbackProbe.cameraFieldObservation);
         }
-        if(authorization.enabled&&avcHighRateEligible(playbackProbe))assert.equal(cap.implementation?.fingerprint,selected.capability.implementation?.fingerprint,'Current AVC endpoint differs from the Browse binding');
-        const receiverCfr=commonAvcCadence(playbackProbe,!isMpeg2JitTarget(selected.profile),authorization.enabled);
-        const dual=selectDualAudio(p.dualAudioPermissions,cap,inspected.probe,p.targetProfile,isMpeg2JitTarget(selected.profile),!!p._admission?.binding,entry.fingerprint,receiverCfr,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').dualAudio);
+        const avc=!isMpeg2JitTarget(selected.profile);
+        const baseCorrection=commonAvcCadence(playbackProbe,avc);
+        const dual=selectDualAudio(p.dualAudioPermissions,cap,inspected.probe,p.targetProfile,!avc,!!p._admission?.binding,entry.fingerprint,baseCorrection,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').dualAudio);
+        if(!dual.plan&&authorization.enabled&&avcHighRateEligible(playbackProbe))assert.equal(cap.implementation?.fingerprint,selected.capability.implementation?.fingerprint,'Current AVC endpoint differs from the Browse binding');
+        // An existing two-track output keeps its own cadence contract.
+        const receiverCfr=baseCorrection??commonAvcCadence(playbackProbe,avc,!dual.plan&&authorization.enabled);
         assert.equal(resourceBinding(p,cap,{...entry,lightweightProbe:playbackProbe},isMpeg2JitTarget(selected.profile),receiverCfr,dual.plan),advertised.clientBinding,'Receiver audio/CFR admission changed between Browse and GET');
         stage('WMA_INPUT_SELECTION',{scoped:!!scopedWmaInputPermission(p.wmaInputPermissions,cap,p.targetProfile,entry.fingerprint,inspected.probe),automaticInputPolicy:p.automaticClients?.wmaInputs,technicalAdmission:automaticWmaProInput(inspected.probe,cap,p.targetProfile,p.automaticClients?.wmaInputs,p.wmaInputPermissions,entry.fingerprint,mpeg2TrialState(p.mpeg2ReceiverTrials,cap,p.targetProfile,!!p._admission?.binding,process.env.PT3_MPEG2_CANDIDATE_AUTO==='1'&&p._admission?.route==='automatic').wmaProInput),clock:'unchanged existing conversion; input permission does not enable common PCM/index clock'});
         stage('DUAL_AUDIO_SELECTION',{plan:dual.plan,reason:dual.reason,deviceId:cap.deviceId,target:p.targetProfile,otherReceiversUnchanged:true});
