@@ -1,8 +1,6 @@
-import {compatibleContainerCfrInput,COMPATIBLE_CONTAINER_CFR} from './compatible-container-cfr.js';
 import {endpointFamilyFeatures,classifyClientFamily} from './client-family.js';
 import type {CapabilitySnapshot} from './playback-shadow.js';
 import type {DualAudioPermission} from './jit-dual-audio.js';
-import type {ReceiverCfr} from './receiver-cfr-trial.js';
 import assert from 'node:assert/strict';
 
 export const RECEIVER_PLAYBACK_VERSION='receiver-playback-profile-v2';
@@ -35,23 +33,6 @@ export function automaticDualAudioPermission(cap:CapabilitySnapshot|undefined,ta
  if(mpeg2Trial&&mpeg2&&target==='mpeg2-jp-pcr-split-v1'&&cap?.implementation?.version==='upnp-implementation-shadow-v1'&&cap.implementation.family==='dixim-service-layout'&&cap.origin==='current-read')return {version:'jit-dual-audio-permission-v1',enabled:true,deviceId:cap.deviceId,sinkHash:cap.sinkHash,implementationFingerprint:cap.implementation.fingerprint,targetProfile:target,reference:'Empirical BDR request/endpoint association; MPEG-2 pair eligibility and current binding required; new individual unverified'};
  if(mpeg2||target!=='legacy-jp-observed'||!cap?.playbackProfile||cap.playbackProfile.version!==RECEIVER_PLAYBACK_VERSION||!['regza-intel-server-cfr-v1','regza-intel-renderer-vfr-v1'].includes(cap.playbackProfile.id)||cap.implementation?.family!=='intel-upnp-layout')return;
  return {version:'jit-dual-audio-permission-v1',enabled:true,deviceId:cap.deviceId,sinkHash:cap.sinkHash,implementationFingerprint:cap.implementation.fingerprint,targetProfile:target,reference:'Automatic '+cap.playbackProfile.id+'; inferred compatibility; source eligibility checked per request'};
-}
-/** Metadata eligibility is only the first gate. Pre-CFR decoded timestamps and
- * decoder errors are audited during GET, so fps cannot conceal input gaps. */
-export function automaticReceiverCfr(cap:CapabilitySnapshot|undefined,p:any,avc:boolean):ReceiverCfr|undefined {
- if(!avc||cap?.playbackProfile?.version!==RECEIVER_PLAYBACK_VERSION||cap.playbackProfile.id!=='regza-intel-server-cfr-v1'||cap.implementation?.family!=='intel-upnp-layout')return;
- if(compatibleContainerCfrInput(p))return COMPATIBLE_CONTAINER_CFR;
- const videos=p?.streams?.filter((s:any)=>s.codec_type==='video')??[],v=videos[0],audios=p?.streams?.filter((s:any)=>s.codec_type==='audio')??[];
- if(videos.length!==1||!(v.width>0&&v.width<=720&&v.height>0&&v.height<=576)||v.pix_fmt!=='yuv420p'||!['progressive','unknown',undefined].includes(v.field_order)||!audios.length||audios.length>2)return;
- const rate=v.avg_frame_rate==='0/0'||v.avg_frame_rate===undefined?v.r_frame_rate:v.avg_frame_rate;
- const [n,d]=String(rate).split('/').map(Number),wmaPro=audios.every((a:any)=>a.codec_name==='wmapro');
- if(!Number.isFinite(n/d)||!(wmaPro&&p.format?.format_name==='asf'?[24000/1001,30000/1001]:[24000/1001]).some(r=>Math.abs(n/d-r)<.002))return;
- if(!audios.every((a:any)=>(wmaPro&&audios.length===1?[44100,48000].includes(Number(a.sample_rate)):Number(a.sample_rate)===48000)&&a.channels===2))return;
- if(p.format?.format_name==='asf'&&v.codec_name==='wmv3'&&v.profile==='Main'&&audios.every((a:any)=>['wmav2','wmapro'].includes(a.codec_name)))return 'receiver-wmv3-cfr-30000-1001-trial-v1';
- if(p.format?.format_name==='avi'&&v.field_order==='progressive'&&audios.every((a:any)=>a.codec_name==='mp3')){
-  if(v.codec_name==='h264'&&v.profile==='High')return 'receiver-h264-avi-cfr-30000-1001-trial-v1';
-  if(v.codec_name==='msmpeg4v3')return 'receiver-cfr-30000-1001-v1';
- }
 }
 export class AutomaticCfrInputAudit {
  frames=0;last:number|undefined;concealmentWarnings=0;preRollDecodeWarnings=0;maxIntervalSeconds=0;intervalsOver100ms=0;

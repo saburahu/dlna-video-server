@@ -1,6 +1,7 @@
+import {receiverVideoCfrTrial} from './historical-receiver-cfr.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildWmvVideoEvidence,receiverVideoCfrTrial,matchingReceiverWmvCfrTrial,evaluateReceiverWmvCfrTrial,WMV_RECEIVER_CFR,wmvEvidenceChecksum,type ReceiverWmvCfrTrial} from '../src/receiver-wmv-cfr-trial.js';
+import {buildWmvVideoEvidence,matchingReceiverWmvCfrTrial,evaluateReceiverWmvCfrTrial,WMV_RECEIVER_CFR,wmvEvidenceChecksum,type ReceiverWmvCfrTrial} from '../src/receiver-wmv-cfr-trial.js';
 import {proposeWmvPermission,type WmvPermissionRequest} from '../src/wmv-permission-proposal.js';
 import type {ExperimentalJitPolicy} from '../src/experimental-jit.js';
 import {RECEIVER_CFR,receiverCfrBinding} from '../src/receiver-cfr-trial.js';

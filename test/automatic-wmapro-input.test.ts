@@ -1,6 +1,7 @@
+import {automaticReceiverCfr} from './historical-receiver-cfr.js';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';
 import {automaticWmaProInput} from '../src/automatic-wmapro-input.js';
-import {automaticReceiverCfr,receiverPlaybackProfile} from '../src/receiver-playback-profile.js';
+import {receiverPlaybackProfile} from '../src/receiver-playback-profile.js';
 import {selectDualAudio} from '../src/jit-dual-audio.js';
 import {catalogJitCandidate} from '../src/catalog-jit-candidate.js';
 import {automaticClientSelection} from '../src/automatic-jit-client.js';

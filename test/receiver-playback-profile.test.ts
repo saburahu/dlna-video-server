@@ -1,8 +1,9 @@
+import {automaticReceiverCfr,receiverVideoCfrTrial} from './historical-receiver-cfr.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {receiverPlaybackProfile,automaticReceiverCfr,AutomaticCfrInputAudit} from '../src/receiver-playback-profile.js';
+import {receiverPlaybackProfile,AutomaticCfrInputAudit} from '../src/receiver-playback-profile.js';
 import {selectDualAudio,type DualAudioPermission} from '../src/jit-dual-audio.js';
-import {receiverVideoCfrTrial} from '../src/receiver-wmv-cfr-trial.js';
+
 import {snapshotHash,type CapabilitySnapshot} from '../src/playback-shadow.js';
 import {jitArguments} from '../src/jit-stream.js';
 import {createServer} from 'node:http';

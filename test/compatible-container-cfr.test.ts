@@ -1,8 +1,9 @@
+import {compatibleContainerCfrInput,automaticReceiverCfr,receiverVideoCfrTrial} from './historical-receiver-cfr.js';
 import test from 'node:test';import assert from 'node:assert/strict';import {promises as fs} from 'node:fs';
 import {classifyDisplayCadence} from '../src/display-cadence.js';
-import {compatibleContainerCfrInput,COMPATIBLE_CONTAINER_CFR,commonAvcCadence,COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
-import {automaticReceiverCfr,receiverPlaybackProfile,AutomaticCfrInputAudit} from '../src/receiver-playback-profile.js';
-import {receiverVideoCfrTrial} from '../src/receiver-wmv-cfr-trial.js';import {jitArguments} from '../src/jit-stream.js';import {snapshotHash,type CapabilitySnapshot} from '../src/playback-shadow.js';
+import {COMPATIBLE_CONTAINER_CFR,commonAvcCadence,COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
+import {receiverPlaybackProfile,AutomaticCfrInputAudit} from '../src/receiver-playback-profile.js';
+import {jitArguments} from '../src/jit-stream.js';import {snapshotHash,type CapabilitySnapshot} from '../src/playback-shadow.js';
 const a:any={format:{format_name:'matroska,webm'},streams:[{index:0,codec_type:'video',codec_name:'wmv3',profile:'Main',pix_fmt:'yuv420p',width:640,height:480,avg_frame_rate:'2997/125',time_base:'1/1000'}, {index:1,codec_type:'audio',codec_name:'ac3',channels:6,channel_layout:'5.1(side)',sample_rate:'48000'},{index:2,codec_type:'audio',codec_name:'vorbis',channels:2,sample_rate:'48000'}]};
 const b:any={format:{format_name:'mov,mp4,m4a,3gp,3g2,mj2'},streams:[{index:0,codec_type:'video',codec_name:'h264',profile:'High',level:41,pix_fmt:'yuv420p',width:1920,height:1080,field_order:'progressive',avg_frame_rate:'24000/1001',time_base:'1/24000'},...[1,2].map(index=>({index,codec_type:'audio',codec_name:'aac',profile:'LC',channels:2,sample_rate:'48000'}))]};
 const observations=JSON.parse(await fs.readFile(new URL('./fixtures/receiver-observations.json',import.meta.url),'utf8'));
@@ -49,7 +50,6 @@ test('retired full-file cadence verdict cannot authorize legacy playback',()=>{
  p.mp4CfrCadence='packet-grid-v1';
  assert.equal(automaticReceiverCfr(cap(false,'55X9900R'),p,true),undefined);
 });
-
 
 test('common AVC output cadence uses scan/rate rather than container, audio or an old proof',()=>{
  const p=structuredClone(b);

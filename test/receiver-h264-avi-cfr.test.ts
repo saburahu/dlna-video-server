@@ -1,7 +1,8 @@
+import {receiverVideoCfrTrial} from './historical-receiver-cfr.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildH264AviEvidence,matchingH264AviCfrTrial,h264AviEvidenceChecksum,evaluateH264AviCfrTrial,H264_AVI_CFR,type ReceiverH264AviCfrTrial} from '../src/receiver-h264-avi-cfr-trial.js';
-import {receiverVideoCfrTrial} from '../src/receiver-wmv-cfr-trial.js';
+
 import {receiverCfrBinding} from '../src/receiver-cfr-trial.js';
 import type {CapabilitySnapshot} from '../src/playback-shadow.js';
 const fp={path:'C:\\synthetic\\sample.avi',size:1234,mtimeMs:100};
