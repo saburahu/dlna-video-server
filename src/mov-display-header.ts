@@ -1,15 +1,18 @@
 import {parseMovAudioFacts,type MovAudioFacts} from './mov-audio-selection.js';
 import {promises as fs} from 'node:fs';
+import {readMovieTiming,type MovieTiming} from './mov-presentation-timing.js';
 export const MOV_DISPLAY_HEADER_VERSION=1;
 /** Track presentation dimensions are observed metadata, not a default SAR. */
-export interface MovDisplayHeader {version:1;audioFacts?:MovAudioFacts;trackId?:number;trackWidth?:number;trackHeight?:number;width?:number;height?:number;matrix?:number[];sar?:[number,number];sarSource?:'pasp'|'tkhd-and-sample-entry';cleanAperture?:'full-sample-zero-offset';issue?:string;scope:'bounded-moov; no sample/timestamp scan'}
+export interface MovDisplayHeader {version:1;movieTiming?:MovieTiming;audioFacts?:MovAudioFacts;trackId?:number;trackWidth?:number;trackHeight?:number;width?:number;height?:number;matrix?:number[];sar?:[number,number];sarSource?:'pasp'|'tkhd-and-sample-entry';cleanAperture?:'full-sample-zero-offset';issue?:string;scope:'bounded-moov; no sample/timestamp scan'}
 const identity=[65536,0,0,0,65536,0,0,0,1073741824];
 export function parseMovDisplayHeader(b:Buffer):MovDisplayHeader{
- const result=(v:Partial<MovDisplayHeader>):MovDisplayHeader=>({version:1,scope:'bounded-moov; no sample/timestamp scan',...v});
+ let movieTiming:MovieTiming|undefined;
+ const result=(v:Partial<MovDisplayHeader>):MovDisplayHeader=>({version:1,scope:'bounded-moov; no sample/timestamp scan',...(movieTiming?{movieTiming}:{}),...v});
  try{
   const boxes=(start:number,end:number,padding=false)=>{const out:{type:string;p:number;data:number;end:number}[]=[];for(let p=start;p<end;){if(p+8>end){if(padding&&b.subarray(p,end).every(n=>n===0))break;throw Error('box-header-truncated');}let n=b.readUInt32BE(p),h=8;if(n===1){if(p+16>end)throw Error('large-box-header-truncated');n=Number(b.readBigUInt64BE(p+8));h=16;}if(n===0)n=end-p;if(!Number.isSafeInteger(n)||n<h||p+n>end)throw Error('box-bounds-invalid');out.push({type:b.toString('ascii',p+4,p+8),p,data:p+h,end:p+n});p+=n;}return out;};
   const child=(x:{data:number;end:number})=>boxes(x.data,x.end),one=(a:ReturnType<typeof boxes>,type:string)=>{const v=a.filter(x=>x.type===type);if(v.length!==1)throw Error('missing-or-ambiguous-'+type);return v[0];};
-  const root=boxes(0,b.length),moov=one(root,'moov'),mc=child(moov),mvhd=one(mc,'mvhd'),mv= b[mvhd.data];if(mv>1)throw Error('mvhd-version-unverified');const mi=mvhd.data+(mv?48:36);if(mi+36>mvhd.end||identity.some((n,i)=>b.readInt32BE(mi+i*4)!==n))throw Error('movie-matrix-unverified');
+  const root=boxes(0,b.length),moov=one(root,'moov'),mc=child(moov);movieTiming=readMovieTiming(b,boxes,mc);
+  const mvhd=one(mc,'mvhd'),mv= b[mvhd.data];if(mv>1)throw Error('mvhd-version-unverified');const mi=mvhd.data+(mv?48:36);if(mi+36>mvhd.end||identity.some((n,i)=>b.readInt32BE(mi+i*4)!==n))throw Error('movie-matrix-unverified');
   if(mc.some(x=>x.type==='clip'))throw Error('movie-crop-unverified');
   const video=mc.filter(x=>x.type==='trak').filter(t=>{const mdia=one(child(t),'mdia'),hdlr=one(child(mdia),'hdlr');return b.toString('ascii',hdlr.data+8,hdlr.data+12)==='vide';});if(video.length!==1)throw Error('primary-video-track-unverified');
   const track=video[0],tc=child(track);if(tc.some(x=>['clip','matt'].includes(x.type)))throw Error('aperture-or-track-crop-unverified');

@@ -1,4 +1,5 @@
 import {jitPlaybackProbe} from './mov-audio-selection.js';
+import {jitPresentationDuration} from './mov-presentation-timing.js';
 import {HDR_HOST_UNAVAILABLE,hdrNormalizationPlan,type HdrHostCapability} from './hdr-normalization.js';
 import {movInputIssue,movGeometryPlan} from './input-facts.js';
 import {mpeg2TrialState} from './receiver-mpeg2-trial.js';
@@ -63,6 +64,6 @@ export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPol
   if(candidate.blockers.length){candidate.blockers.forEach(reject);return;}
   const execution=planJitExecution(source,candidate,movIssue?undefined:movGeometryPlan(entry.filename,probe,hdr),hdr);
   if(reasons?.length)return;
-  return {duration,execution,decision,verification:trial?'diagnostic-only; client-scoped trial; runtime validation required':'metadata-admitted; runtime validation required'};
+  return {duration:jitPresentationDuration(probe,!isMpeg2JitTarget(profile)),execution,decision,verification:trial?'diagnostic-only; client-scoped trial; runtime validation required':'metadata-admitted; runtime validation required'};
  }catch(error){reject(error instanceof Error?error.message:String(error));return;}
 }
