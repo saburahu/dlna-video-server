@@ -7,6 +7,7 @@ import type {DisplayGeometry} from './display-geometry.js';
 import {COMMON_AVC_CFR,COMPATIBLE_CONTAINER_CFR} from './compatible-container-cfr.js';
 import {receiverCfrFirstTick,avcFrameTicks,avcGridTimestamp,type AvcFrameRate,type ReceiverCfr} from './receiver-cfr-trial.js';
 import assert from 'node:assert/strict';
+import {retainedPtsProjectionFilter} from './retained-pts.js';
 import type {JitSeekPlan} from './jit-seek.js';
 import {createRequire} from 'node:module';
 import {PCR_WRAP,readPcr} from './core.js';
@@ -18,7 +19,7 @@ const require=createRequire(import.meta.url);
 const Packet=require('aribts/lib/packet') as new(b:Buffer)=>{decode():{PID:number;payload_unit_start_indicator:number;data_byte?:Buffer}};
 export interface JitStats {packets:number;audioFrames:number;videoPictures:number;pcrIntervals:number;maxPcrMs:number;ttsWraps:number;firstPcr?:number;lastPcr?:number;firstVideoPts?:number;lastVideoPts?:number;firstAudioPts?:number;lastAudioPts?:number;lastAudioFramePts?:number;minVideoDelta?:number;maxHeldBytes:number}
 export const newJitStats=():JitStats=>({packets:0,audioFrames:0,videoPictures:0,pcrIntervals:0,maxPcrMs:0,ttsWraps:0,maxHeldBytes:0});
-export interface JitSourceTransforms {videoOnly?:boolean;cameraTsTimeline?:boolean;avcFrameRate?:AvcFrameRate;mainMux12?:boolean;cameraFieldRate?:boolean;audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;normalizeAudioClock?:number;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
+export interface JitSourceTransforms {retainedCorrectionTicks?:number;videoOnly?:boolean;cameraTsTimeline?:boolean;avcFrameRate?:AvcFrameRate;mainMux12?:boolean;cameraFieldRate?:boolean;audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;normalizeAudioClock?:number;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
 export function jitArguments(source:string,minimumTicks:number,seconds:number,seek?:JitSeekPlan,clock?:QuantizedTimingPolicy,encoderNominalRate?:string,transforms:JitSourceTransforms={}){
  assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0&&seconds>0&&Number.isFinite(seconds));
  // A fixed output grid enforces the removal interval itself. Thinning source
@@ -81,6 +82,11 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
    // 1/90000 timebase, VFR HRD and audio are unchanged.
    a[a.indexOf('-x264-params')+1]+=`:fps=${encoderNominalRate}`;
   }
+ }
+ if(transforms.retainedCorrectionTicks){
+  assert.ok(!transforms.receiverCfr&&!clock&&!transforms.deinterlace);
+  const vf=a.indexOf('-vf')+1,parts=a[vf];
+  a[vf]=retainedPtsProjectionFilter(minimumTicks,transforms.retainedCorrectionTicks,Math.ceil(seconds*90000),seek?.anchor)+','+parts.slice(parts.indexOf("',")+2);
  }
  if(transforms.aspectFit)a[a.indexOf('-vf')+1]=a[a.indexOf('-vf')+1].replace('scale=1920:1080:flags=lanczos',"scale=w='if(gt(dar,16/9),1920,trunc(1080*dar/2)*2)':h='if(gt(dar,16/9),trunc(1920/dar/2)*2,1080)':flags=lanczos,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1");
  if(transforms.geometry){

@@ -4,6 +4,7 @@ import path from 'node:path';import {randomUUID,createHash} from 'node:crypto';i
 import {streamCommand,compactFields} from './full-process.js';
 import {ffprobe,execute,commandOptions} from './prepare-executor.js';
 import {minimumRemovalTicks} from './cadence-normalization.js';
+import {retainedPresentationTimestamp} from './retained-pts.js';
 import type {TargetTimingPolicy} from './cadence-plan.js';
 import {fileFingerprint} from './file-fingerprint.js';
 import {snapshotHash,type Fingerprint} from './playback-shadow.js';
@@ -13,8 +14,8 @@ export interface PictureRecord {pts:number;duration:number;index:number;key:bool
 export function pictureBytes(p:PictureRecord){const b=Buffer.alloc(24);b.writeDoubleLE(p.pts);b.writeDoubleLE(p.duration,8);b.writeUInt32LE((p.key?1:0)|(p.retained?2:0),16);b.writeUInt32LE(p.index,20);return b;}
 export async function* readPictures(file:string):AsyncGenerator<PictureRecord>{let carry:Buffer=Buffer.alloc(0);for await(const c of createReadStream(file,{highWaterMark:65520})){const b=carry.length?Buffer.concat([carry,c]):c;let i=0;while(i+24<=b.length){const flags=b.readUInt32LE(i+16);yield {pts:b.readDoubleLE(i),duration:b.readDoubleLE(i+8),index:b.readUInt32LE(i+20),key:!!(flags&1),retained:!!(flags&2)};i+=24;}carry=Buffer.from(b.subarray(i));}assert.equal(carry.length,0,'Truncated timeline');}
 export class IncrementalSelection {last?:PictureRecord;previous?:number;count=0;retained=0;dropped=0;dropRun=0;maxDropRun=0;outsideShort=0;
- constructor(public minimumTicks:number){assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0);}
- push(p:PictureRecord){assert.ok(Number.isSafeInteger(p.pts)&&Number.isSafeInteger(p.duration)&&p.duration>=0&&(this.previous===undefined||p.pts>this.previous));const keep=!this.last||p.pts-this.last.pts>=this.minimumTicks;this.count++;if(keep){this.last={...p,retained:true};this.retained++;this.dropRun=0;}else{this.dropped++;this.dropRun++;this.maxDropRun=Math.max(this.maxDropRun,this.dropRun);if(this.previous!==undefined&&p.pts-this.previous>=this.minimumTicks)this.outsideShort++;}this.previous=p.pts;return {...p,retained:keep};}
+ constructor(public minimumTicks:number,private correction=0){assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0);}
+ push(p:PictureRecord){assert.ok(Number.isSafeInteger(p.pts)&&Number.isSafeInteger(p.duration)&&p.duration>=0&&(this.previous===undefined||p.pts>this.previous));const projected=retainedPresentationTimestamp(p.pts,this.last?.pts,this.minimumTicks,this.correction),keep=projected!==undefined;this.count++;if(keep){this.last={...p,pts:projected,retained:true};this.retained++;this.dropRun=0;}else{this.dropped++;this.dropRun++;this.maxDropRun=Math.max(this.maxDropRun,this.dropRun);if(this.previous!==undefined&&p.pts-this.previous>=this.minimumTicks)this.outsideShort++;}this.previous=p.pts;return {...p,retained:keep};}
 }
 export interface FullAnalysis {version:string;fingerprint:Fingerprint;probe:any;durationSeconds:number;sourceFrames:number;firstPts:number;lastPts:number;lastFrameDuration:number;videoEndTicks:number;audio:{frames:number;samples:number;firstTicks:number;endTicks:number;sampleRate:number};timeline:{path:string;size:number;sha256:string};analyzedAt:string}
 export async function fullSourceAnalysis(source:string,directory:string){directory=path.resolve(directory);const st=await fs.stat(source),fingerprint={path:path.resolve(source),size:st.size,mtimeMs:st.mtimeMs};const key=snapshotHash(JSON.stringify({fingerprint,version:FULL_ANALYSIS_VERSION}));const root=path.join(directory,key),manifest=path.join(root,'analysis.json');
