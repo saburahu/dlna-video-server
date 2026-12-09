@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {hdrExecutionRoute,type HdrHostCapability,type HdrNormalizationPlan} from './hdr-normalization.js';
-import {HDR_AMF_RECIPE, HDR_VULKAN_RECIPE, hdrAmfArguments, hdrVulkanArguments, type HdrAcceleration} from './hdr-jit-pipeline.js';
+import {HDR_AMF_RECIPE, HDR_VULKAN_RECIPE, hdrAmfArguments, hdrVulkanArguments, hdrCpuVulkanArguments, type HdrAcceleration} from './hdr-jit-pipeline.js';
 import {sdrHardwareArguments, type HardwareVideoInput, type ResizedYuvSurface} from './video-processing-stage.js';
 
 export type JitVideoExecution =
     | {kind:'software'}
-    | {kind:'hdr-pipe'}
+    | {kind:'hdr-pipe'|'hdr-single'}
     | {kind:'hdr'; acceleration:HdrAcceleration; encode?:'nvenc-b1'}
     | {kind:'sdr'; decode?:{input:HardwareVideoInput; surface:ResizedYuvSurface}; encode?:'nvenc-b1'};
 
@@ -38,7 +38,7 @@ export function selectJitVideoExecution(options:{
         avc5994:options.avcFrameRate==='60000/1001',sdr,nvencAvailable:options.nvencAvailable
     });
     const execution:JitVideoExecution=hdrRoute
-        ?hdrRoute.acceleration?{kind:'hdr',acceleration:hdrRoute.acceleration}:{kind:'hdr-pipe'}
+        ?hdrRoute.acceleration?{kind:'hdr',acceleration:hdrRoute.acceleration}:{kind:hdrRoute.recipe==='vulkan-cpu-single-process'?'hdr-single':'hdr-pipe'}
         :encoderSelection.encoder==='h264_nvenc'?{...options.sdrExecution,kind:'sdr',encode:'nvenc-b1'}
         :options.sdrExecution??{kind:'software'};
     return {execution,hdrRoute,encoderSelection};
@@ -47,6 +47,7 @@ export function selectJitVideoExecution(options:{
 export function jitEncoderArguments(base:readonly string[], execution:JitVideoExecution):string[] {
     const result=execution.kind==='hdr'
         ? execution.acceleration===HDR_AMF_RECIPE?hdrAmfArguments(base):hdrVulkanArguments(base)
+        : execution.kind==='hdr-single'?hdrCpuVulkanArguments(base)
         : execution.kind==='sdr'&&execution.decode
             ?sdrHardwareArguments(base,execution.decode.input,execution.decode.surface):[...base];
     if((execution.kind==='sdr'||execution.kind==='hdr')&&execution.encode==='nvenc-b1'){

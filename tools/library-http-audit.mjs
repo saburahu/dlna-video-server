@@ -164,6 +164,7 @@ async function verify(test,suite,build,ffmpeg,ffprobe,defaults,seconds,restart){
  const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^PT3_|^NODE_OPTIONS$/i.test(key)));
  Object.assign(env,{PT3_BIND_LOOPBACK:'1',PT3_DISABLE_SSDP:'1',PT3_DATA_DIR:state,PT3_LOG_DIR:path.join(state,'logs'),
   PT3_SHADOW_DIR:path.join(state,'playback-shadow'),PT3_EXPERIMENTAL_CATALOG_DIR:config,PT3_FFMPEG:ffmpeg,PT3_FFPROBE:ffprobe,PT3_HDR_FFMPEG:ffmpeg});
+ if(test.hdrCompatibility==='single-process')env.PT3_HDR_COMPATIBILITY='single-process';
  if(test.hdrRuntime!==undefined){
   assert(test.hdrRuntime?.unified===true&&typeof test.hdrRuntime.ready==='boolean','Invalid isolated host readiness record');
   env.PT3_HDR_RUNTIME_DIAGNOSTIC=JSON.stringify(test.hdrRuntime);
@@ -230,8 +231,17 @@ async function verify(test,suite,build,ffmpeg,ffprobe,defaults,seconds,restart){
   }
   const after=await fs.stat(source);
   assert(before.size===after.size&&before.mtimeMs===after.mtimeMs,'Media changed during verification');
+  let hdr;
+  if(test.expectHdrRoute){
+   const events=(await fs.readFile(path.join(state,'logs','diagnostics.jsonl'),'utf8')).trim().split(/\r?\n/).map(line=>JSON.parse(line));
+   const selected=events.find(e=>e.message==='HDR_EXECUTION_ROUTE')?.detail?.detail?.detail;
+   assert.equal(selected?.recipe,test.expectHdrRoute,'Unexpected HDR execution route');
+   const end=events.find(e=>e.message==='JIT_END'&&e.detail?.detail?.detail?.connectionId===selected.connectionId)?.detail?.detail?.detail;
+   assert.ok(end?.completed,'HDR candidate did not complete pacing');
+   hdr={route:selected.recipe,minLead:end.leadMin,underruns:end.underruns};
+  }
   return {state,passed:true,...(restart?{objectId,sameCatalogAfterRestart:true}:{}),headerMs,firstByteMs:body.firstByteMs,mediaSeconds:body.elapsed,ended:body.ended,
-   videoRate:video.r_frame_rate,sha256:body.sha256,decoded:counts};
+   videoRate:video.r_frame_rate,sha256:body.sha256,decoded:counts,...(hdr?{hdr}:{})};
  }catch(error){
   const reasons=new Set();
   try{

@@ -51,6 +51,10 @@ test('production selects the HDR worker plan and keeps encoder preference indepe
     assert.deepEqual(selectJitVideoExecution({...base,encoderPreference:undefined}).execution,{kind:'software'});
     const options={...base,hdr};
     assert.deepEqual(selectJitVideoExecution(options).execution,{kind:'hdr-pipe'});
+    const singleHost={ready:true,singleProcessCompatibility:true as const};
+    assert.deepEqual(selectJitVideoExecution({...options,hdrHost:singleHost}).execution,{kind:'hdr-single'});
+    assert.deepEqual(selectJitVideoExecution({...options,hdrHost:{...singleHost,acceleration:'amf-hlg-pq-p010-bilinear-v1'}}).execution,
+        {kind:'hdr',acceleration:'amf-hlg-pq-p010-bilinear-v1'});
     assert.deepEqual(selectJitVideoExecution({...options,hdrHost:{ready:true,acceleration:'vulkan-video-lanczos-v1'}}).execution,
         {kind:'hdr',acceleration:'vulkan-video-lanczos-v1'});
     assert.deepEqual(selectJitVideoExecution({...options,hdrHost:{ready:true,acceleration:'amf-hlg-pq-p010-bilinear-v1'}}).execution,

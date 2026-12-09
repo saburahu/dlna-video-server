@@ -7,13 +7,14 @@ import {observedProgressive60Cadence} from './display-cadence.js';
 export interface HdrHostCapability {
  ready:boolean;
  acceleration?:HdrAcceleration;
+ singleProcessCompatibility?:true;
 }
-export function hdrHostCapability(value=process.env.PT3_HDR_RUNTIME_DIAGNOSTIC):HdrHostCapability|undefined {
+export function hdrHostCapability(value=process.env.PT3_HDR_RUNTIME_DIAGNOSTIC,compatibility=process.env.PT3_HDR_COMPATIBILITY):HdrHostCapability|undefined {
  if(!value)return;
  try {
   const report=JSON.parse(value);
   if(report?.unified===true&&typeof report.ready==='boolean')
-   return {ready:report.ready,...(report.ready&&(report.acceleration===HDR_AMF_RECIPE||report.acceleration===HDR_VULKAN_RECIPE)?{acceleration:report.acceleration}:{})};
+   return {ready:report.ready,...(report.ready&&report.gpuChecked===true&&compatibility==='single-process'?{singleProcessCompatibility:true as const}:{}),...(report.ready&&(report.acceleration===HDR_AMF_RECIPE||report.acceleration===HDR_VULKAN_RECIPE)?{acceleration:report.acceleration}:{})};
  }catch { /* An older or standalone launcher has no trusted readiness result. */ }
 }
 export const HDR_HOST_UNAVAILABLE='hdr-host-unavailable';
@@ -23,12 +24,12 @@ type HdrCompatibilityReason = 'host-capability-unavailable' | 'host-not-ready' |
 
 type HdrExecutionRoute =
   | { acceleration: HdrAcceleration; recipe: HdrAcceleration; reason: 'input-within-probed-route-scope' }
-  | { acceleration?: undefined; recipe: 'vulkan-two-process-compatibility'; reason: HdrCompatibilityReason };
+  | { acceleration?: undefined; recipe: 'vulkan-two-process-compatibility'|'vulkan-cpu-single-process'; reason: HdrCompatibilityReason };
 
 /** Select the existing execution route and preserve the reason for runtime diagnostics. */
 export function hdrExecutionRoute(host:HdrHostCapability|undefined,plan:HdrNormalizationPlan|undefined,rate:string|undefined):HdrExecutionRoute|undefined {
  if(plan?.version!=='hlg1000-sdr203-bt2446a-v2a')return;
- const compatibility=(reason:HdrCompatibilityReason):HdrExecutionRoute=>({recipe:'vulkan-two-process-compatibility',reason});
+ const compatibility=(reason:HdrCompatibilityReason):HdrExecutionRoute=>({recipe:host?.ready&&host.singleProcessCompatibility?'vulkan-cpu-single-process':'vulkan-two-process-compatibility',reason});
  if(!host)return compatibility('host-capability-unavailable');
  if(!host.ready)return compatibility('host-not-ready');
  const accelerated=(acceleration:HdrAcceleration):HdrExecutionRoute=>({acceleration,recipe:acceleration,reason:'input-within-probed-route-scope'});

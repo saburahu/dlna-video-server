@@ -23,6 +23,15 @@ export function hdrVulkanArguments(base:readonly string[]){
  });
 }
 
+/** Use the same planar CPU input and tone map as the compatibility colour
+ * worker. Audio, timestamps and the transport recipe remain on the base input. */
+export function hdrCpuVulkanArguments(base:readonly string[]){
+ const args=[...base],vf=args.indexOf('-vf')+1;
+ assert.ok(vf>0&&args[vf].includes('libplacebo='),'CPU HDR requires its verified colour graph');
+ args[vf]='format=yuv420p10le,'+args[vf];
+ return ['-init_hw_device','vulkan=hdr:0','-filter_hw_device','hdr',...args];
+}
+
 export function hdrAmfArguments(base:readonly string[]){
  return withHardwareVideoStage(base,{surface:'amf'},filter=>{
   assert.ok(filter.includes('libplacebo=w=1920:h=1080:'));
