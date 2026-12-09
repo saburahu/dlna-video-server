@@ -1,3 +1,9 @@
+# v0.6.2-rc.1
+
+- 能力確認済みの統合FFmpegでHDR互換経路を単一プロセス化。
+- AVC Main L4の12.0Mbps化、PTS精度と音声の適格判定、MP4提示終端、TimeSeek、SDR初期化時のCPU復旧を改善。
+- 詳細と既知の制約は [v0.6.2-rc.1 リリースノート](packaging/release-notes/0.6.2-rc.1.md)を参照。
+
 # v0.6.1
 
 ## v0.6.0からの主な変更
