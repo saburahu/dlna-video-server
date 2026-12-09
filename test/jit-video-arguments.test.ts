@@ -1,3 +1,4 @@
+import {hdrHostCapability} from '../src/hdr-normalization.js';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {jitEncoderArguments,sdrEncoderSelection,selectJitVideoExecution} from '../src/jit-video-arguments.js';
@@ -61,4 +62,16 @@ test('production selects the HDR worker plan and keeps encoder preference indepe
         {kind:'hdr',acceleration:'amf-hlg-pq-p010-bilinear-v1'});
     assert.deepEqual(selectJitVideoExecution({...options,avcFrameRate:undefined,
         hdrHost:{ready:true,acceleration:'amf-hlg-pq-p010-bilinear-v1'}}).execution,{kind:'hdr-pipe'});
+});
+
+test('probed unified FFmpeg defaults to one HDR compatibility process',t=>{
+    const previous=process.env.PT3_HDR_FFMPEG;
+    t.after(()=>{if(previous===undefined)delete process.env.PT3_HDR_FFMPEG;else process.env.PT3_HDR_FFMPEG=previous;});
+    delete process.env.PT3_HDR_FFMPEG;
+    const ready=JSON.stringify({unified:true,ready:true,gpuChecked:true});
+    assert.equal(hdrHostCapability(ready,'')?.singleProcessCompatibility,true);
+    assert.equal(hdrHostCapability(ready,'two-process')?.singleProcessCompatibility,undefined);
+    assert.equal(hdrHostCapability('{"unified":true,"ready":true}','')?.singleProcessCompatibility,undefined);
+    process.env.PT3_HDR_FFMPEG='separate-colour-worker.exe';
+    assert.equal(hdrHostCapability(ready,'')?.singleProcessCompatibility,undefined);
 });

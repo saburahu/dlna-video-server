@@ -1,7 +1,8 @@
 import {jitPlaybackProbe} from './mov-audio-selection.js';
 import assert from 'node:assert/strict';
 import {displayGeometry} from './display-geometry.js';
-import {HDR_AMF_RECIPE,HDR_VULKAN_RECIPE,requireHdrColourTool,type HdrAcceleration} from './hdr-jit-pipeline.js';
+import {HDR_AMF_RECIPE,HDR_VULKAN_RECIPE,hdrColourTool,requireHdrColourTool,type HdrAcceleration} from './hdr-jit-pipeline.js';
+import {ffmpeg} from './prepare-executor.js';
 import {observedProgressive60Cadence} from './display-cadence.js';
 
 export interface HdrHostCapability {
@@ -13,8 +14,11 @@ export function hdrHostCapability(value=process.env.PT3_HDR_RUNTIME_DIAGNOSTIC,c
  if(!value)return;
  try {
   const report=JSON.parse(value);
+  // The portable launcher has probed the same binary used to encode and tone map.
+  // Standalone split FFmpeg installations still need the separate colour worker.
+  const single=report?.ready===true&&report.gpuChecked===true&&hdrColourTool()===ffmpeg()&&compatibility!=='two-process';
   if(report?.unified===true&&typeof report.ready==='boolean')
-   return {ready:report.ready,...(report.ready&&report.gpuChecked===true&&compatibility==='single-process'?{singleProcessCompatibility:true as const}:{}),...(report.ready&&(report.acceleration===HDR_AMF_RECIPE||report.acceleration===HDR_VULKAN_RECIPE)?{acceleration:report.acceleration}:{})};
+   return {ready:report.ready,...(single?{singleProcessCompatibility:true as const}:{}),...(report.ready&&(report.acceleration===HDR_AMF_RECIPE||report.acceleration===HDR_VULKAN_RECIPE)?{acceleration:report.acceleration}:{})};
  }catch { /* An older or standalone launcher has no trusted readiness result. */ }
 }
 export const HDR_HOST_UNAVAILABLE='hdr-host-unavailable';

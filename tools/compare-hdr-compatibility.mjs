@@ -31,7 +31,7 @@ const cases=entries.flatMap((entry,index)=>[undefined,...(entry.seek??[])].flatM
  ['pipe','single-process'].map(mode=>({
   label:'input-'+(index+1)+'-'+(seek===undefined?'origin':seek)+'-'+mode,
   path:entry.path,full:true,...(seek!==undefined?{seek}:{}),hdrRuntime,
-  ...(mode==='single-process'?{hdrCompatibility:mode}:{}),
+  hdrCompatibility:mode==='pipe'?'two-process':'single-process',
   expectHdrRoute:mode==='single-process'?'vulkan-cpu-single-process':'vulkan-two-process-compatibility',
  }))));
 const manifest=path.join(out,'cases.json');
