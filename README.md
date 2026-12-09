@@ -1,6 +1,6 @@
 HDR runtime: Private bundles one FFmpeg 8.1.2 full; Public selects one external full build. No separate 7.1.1 colour path is needed. See packaging/HDR-INSTALL.md.
 
-> **ローカル検証用 v0.6.2-rc.1** — [変更内容と既知の制限](packaging/release-notes/0.6.2-rc.1.md)
+> **正式版 v0.6.2** — [変更内容と既知の制限](packaging/release-notes/0.6.2.md)
 
 
 
@@ -12,7 +12,7 @@ v0.4.4：放送メタデータと番組時間軸によるシーンジャンプ�
 
 [Private／Public共通 v0.4.4の変更・確認範囲・既知制限](packaging/release-notes/0.4.4.md)。
 
-**v0.6.2-rc.1**。限定2音声の条件は[複数音声](docs/MULTI-AUDIO.md)、未解決の音声終端・REGZAレコーダーの復帰不能事象は[既知の問題](docs/KNOWN-ISSUES.md)を確認してください。
+**v0.6.2**。限定2音声の条件は[複数音声](docs/MULTI-AUDIO.md)、未解決の音声終端・REGZAレコーダーの復帰不能事象は[既知の問題](docs/KNOWN-ISSUES.md)を確認してください。
 
 Windows PC上の録画・動画を家庭内LANへ配信する、**REGZAテレビ・レコーダー向けの互換性を重視したDLNAサーバー**です。VLC向けにはDirect Playも提供します。本ソフトウェアは独立したオープンソースプロジェクトであり、REGZAのメーカーによる公式製品・公式ソフトウェアではありません。**サーバー自体に録画・チューナー制御機能はありません。** 適法に利用できる平文メディアを扱い、DRM・DTCP-IP・放送の暗号化を解除する機能は提供しません。
 

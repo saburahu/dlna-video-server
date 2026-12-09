@@ -34,6 +34,9 @@
     "WMA_PRO_AUTOMATIC_INPUT.md",
     "WMV_SEEK_STAGE2.md",
     "docs/ARCHITECTURE.md",
+    "docs/AVC-MAIN-SAME-ES-ja.md",
+    "docs/AVC-TRANSPORT-AUDIT-ja.md",
+    "docs/AVCHD-5994-FIELDS-ja.md",
     "docs/AVI-ORIGIN-SEEK.md",
     "docs/BRANDING.md",
     "docs/CACHE-STARTUP-045.md",
@@ -51,6 +54,7 @@
     "docs/MPEG2-SCOPED-TRIALS.md",
     "docs/MULTI-AUDIO.md",
     "docs/NEXT-RELEASE.md",
+    "docs/NVENC-JIT-ja.md",
     "docs/ONBOARDING_VALIDATION.md",
     "docs/PROGRAMME-TIMELINE.md",
     "docs/PUBLIC-INFORMATION.md",
@@ -66,6 +70,8 @@
     "docs/UPDATE.md",
     "docs/VALIDATION-044.md",
     "docs/VALIDATION-045.md",
+    "docs/VIDEO-STAGE-PLAN-ja.md",
+    "docs/ZP2-PLAYBACK-RESEARCH-ja.md",
     "package-lock.json",
     "package.json",
     "packaging/Audit-cache.cmd",
@@ -77,6 +83,8 @@
     "packaging/archive.ps1",
     "packaging/audit-pcr-cache.mjs",
     "packaging/autostart.ps1",
+    "packaging/avc-tstd-parameters.mjs",
+    "packaging/avc-tstd-parameters.test.mjs",
     "packaging/branding.test.mjs",
     "packaging/build.mjs",
     "packaging/control.mjs",
@@ -118,6 +126,8 @@
     "packaging/release-notes/0.6.1-rc.4.md",
     "packaging/release-notes/0.6.1-rc.5.md",
     "packaging/release-notes/0.6.1.md",
+    "packaging/release-notes/0.6.2-rc.1.md",
+    "packaging/release-notes/0.6.2.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/runtime-files.mjs",
@@ -149,6 +159,7 @@
     "src/avc-picture-trial.ts",
     "src/cadence-normalization.ts",
     "src/cadence-plan.ts",
+    "src/camera-temporal-fields.ts",
     "src/camera-ts-input.ts",
     "src/captured-mpeg2-trial.ts",
     "src/catalog-background.ts",
@@ -228,10 +239,12 @@
     "src/jit-segment.ts",
     "src/jit-server.ts",
     "src/jit-source-support.ts",
+    "src/jit-startup-recovery.ts",
     "src/jit-strategy.ts",
     "src/jit-stream.ts",
     "src/jit-timing-policy.ts",
     "src/jit-verification-http.ts",
+    "src/jit-video-arguments.ts",
     "src/legacy-audio.ts",
     "src/library-discovery.ts",
     "src/log-summary.ts",
@@ -239,6 +252,7 @@
     "src/media-catalog-index.ts",
     "src/mov-audio-selection.ts",
     "src/mov-display-header.ts",
+    "src/mov-presentation-timing.ts",
     "src/mp4-aac-origin.ts",
     "src/mpeg-ts-trial.ts",
     "src/mpeg2-color-normalization.ts",
@@ -290,6 +304,7 @@
     "src/recording-si.ts",
     "src/recording-time-contract.ts",
     "src/registry-adapter.ts",
+    "src/retained-pts.ts",
     "src/server.ts",
     "src/shadow-profile-policy.ts",
     "src/shared-jit-job.ts",
@@ -312,6 +327,7 @@
     "src/verify-container-direct.ts",
     "src/verify-jit-concurrency.ts",
     "src/video-processing-stage.ts",
+    "src/video-stage-plan.ts",
     "src/virtual-folders.ts",
     "src/webp-metadata.ts",
     "src/wma-input-permission.ts",
@@ -335,6 +351,7 @@
     "test/avc-high-grid.test.ts",
     "test/avc-http-control.test.ts",
     "test/avc-picture-trial.test.ts",
+    "test/avc-video-only-rate.test.ts",
     "test/avi-origin-seek.test.ts",
     "test/branding.test.ts",
     "test/broadcast-auto-http.test.ts",
@@ -348,6 +365,7 @@
     "test/camera-input-http.test.ts",
     "test/camera-input.test.ts",
     "test/camera-store.test.ts",
+    "test/camera-temporal-fields.test.ts",
     "test/catalog-background.test.ts",
     "test/catalog-jit-candidate.test.ts",
     "test/client-contract-diagnostics.test.ts",
@@ -358,6 +376,7 @@
     "test/container-aac-pair.test.ts",
     "test/content-directory-events.test.ts",
     "test/core.test.ts",
+    "test/d3d11-stage.test.ts",
     "test/dbr-color-retired-http.test.ts",
     "test/diagnostic-log.test.ts",
     "test/direct-media.test.ts",
@@ -400,6 +419,7 @@
     "test/hdr-jit-pipeline.test.ts",
     "test/hdr-normalization.test.ts",
     "test/hdr-output-colour.test.ts",
+    "test/historical-receiver-cfr.ts",
     "test/hrd-audit.test.ts",
     "test/http-local-pcr.test.ts",
     "test/http-pacing.test.ts",
@@ -414,15 +434,18 @@
     "test/jit-failures.test.ts",
     "test/jit-family-trial.test.ts",
     "test/jit-input-video.test.ts",
+    "test/jit-main-muxrate.test.ts",
     "test/jit-picture-validation.test.ts",
     "test/jit-production-clock-boundary.test.ts",
     "test/jit-request-queue.test.ts",
     "test/jit-seek.test.ts",
     "test/jit-segment.test.ts",
     "test/jit-source-compatibility.test.ts",
+    "test/jit-startup-recovery.test.ts",
     "test/jit-stream.test.ts",
     "test/jit-timing-policy.test.ts",
     "test/jit-verification-http.test.ts",
+    "test/jit-video-arguments.test.ts",
     "test/legacy-formats.test.ts",
     "test/library-discovery.test.ts",
     "test/library-scale.test.ts",
@@ -432,6 +455,7 @@
     "test/metadata-startup.test.ts",
     "test/mov-audio-selection.test.ts",
     "test/mov-jit-normalization.test.ts",
+    "test/mov-presentation-timing.test.ts",
     "test/mpeg-ts-trial.test.ts",
     "test/mpeg2-color-normalization.test.ts",
     "test/mpeg2-general-input.test.ts",
@@ -483,6 +507,7 @@
     "test/recursive-store.test.ts",
     "test/registry-adapter.test.ts",
     "test/regza-profile-parity.test.ts",
+    "test/retained-pts.test.ts",
     "test/scan-ui-refresh.test.ts",
     "test/source-containment.test.ts",
     "test/split-ts-pcr.test.ts",
@@ -494,6 +519,7 @@
     "test/unified-media-scan.test.ts",
     "test/unified-scan-http.test.ts",
     "test/verified-artifact.test.ts",
+    "test/video-stage-plan.test.ts",
     "test/virtual-browse-http.test.ts",
     "test/virtual-folders.test.ts",
     "test/wma-input-scope.test.ts",
@@ -514,10 +540,14 @@
     "third-party/undici-types/LICENSE",
     "tools/audit-public.mjs",
     "tools/benchmark-startup.mjs",
+    "tools/compare-hdr-compatibility.mjs",
     "tools/compare-video-amf.mjs",
     "tools/install-push-guard.mjs",
     "tools/library-admission-audit.mts",
     "tools/library-http-audit.mjs",
+    "tools/reclock-avc-null-packets.mjs",
+    "tools/run-hdr-compatibility-kit.mjs",
+    "tools/sample-avchd-field-timing.mjs",
     "tools/startup-observer.mjs",
     "tools/verify-dual-audio.mjs",
     "tools/verify-jit-output.mjs",
@@ -529,18 +559,18 @@
   "reviewedReceiverModelDocs": {
     "README.md": {
       "models": [
-        "X9900R",
-        "DBR-T1010"
+        "DBR-T1010",
+        "X9900R"
       ],
-      "sha256": "b7c710701082a5cddde65c925e9d1e64042fe59a63098b91829feac7c1ebf38f"
+      "sha256": "3eca21e6e7bd9ffca9b2d181145f534c79b0df2ee981ae9e9dd9a3066ccab373"
     },
     "CHANGELOG.md": {
       "models": [
-        "ZP2",
+        "DBR-T1010",
         "X9900R",
-        "DBR-T1010"
+        "ZP2"
       ],
-      "sha256": "fa5e186b76f9d7bf551c08bc6757e1bb95e1c9084e7c33efbd0f1d6b9b27e86a"
+      "sha256": "3cf0ad41aa47006409562727510edfc0ede746c82ef12d2a66d1e41f370df1b3"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [
@@ -573,6 +603,36 @@
         "ZP2"
       ],
       "sha256": "d78bfbc0109af30e1f89a08d269251b1a9eda28f4f6fdb66e14d6442af44ce08"
+    },
+    "docs/AVC-MAIN-SAME-ES-ja.md": {
+      "models": [
+        "ZP2"
+      ],
+      "sha256": "7f927d4143c4d42a7ca83ab7cc670f7ed12941df98117cb86bf1492eafc17670"
+    },
+    "docs/KNOWN-ISSUES.md": {
+      "models": [
+        "ZP2"
+      ],
+      "sha256": "c71484a383a188395aa71d9d8c36c747db02d619710921fe44fe71cf0337b9ba"
+    },
+    "docs/NVENC-JIT-ja.md": {
+      "models": [
+        "ZP2"
+      ],
+      "sha256": "f4386bff3539f1b32b781f6dd7c882cd31cc8a0feced72b81508af2c4a0d27d2"
+    },
+    "docs/VIDEO-STAGE-PLAN-ja.md": {
+      "models": [
+        "ZP2"
+      ],
+      "sha256": "8878075cae474e938479c0c1257cf4cd1be7603d909bc1ebae68f56666c239aa"
+    },
+    "docs/ZP2-PLAYBACK-RESEARCH-ja.md": {
+      "models": [
+        "ZP2"
+      ],
+      "sha256": "3f48a1296e5e3f270053e8129952e9bfb2a0a1d4ef24f8dde70cb0874703ccba"
     }
   }
 }
