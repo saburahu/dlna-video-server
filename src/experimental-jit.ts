@@ -597,6 +597,10 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
         check();
         const original = req.url; req.url = '/jit/media.tts';
         try { await runtime.handle(req, res, began,requestId); } finally { req.url = original; }
+        // Finish the request using its published endpoint. A fresh Browse can
+        // advertise a corroborated edit after a successful full-origin GET.
+        if(req.method==='GET'&&!req.headers['timeseekrange.dlna.org']&&res.statusCode===200&&res.writableEnded&&
+           presentationEnd===undefined&&editEnd>originalDuration)return editEnd;
       } catch (e) {
         trace(res.destroyed ? 'EXPERIMENTAL_JIT_CANCELLED' : 'EXPERIMENTAL_JIT_ERROR', { sourceId: entry.objectId, error: String(e),...(e instanceof JitSeekUnavailableError?{seekRejection:{code:e.code,requested:e.requested,lastPicture:e.lastPicture}}:{}) });
         if (!res.headersSent && !res.destroyed) { res.writeHead(jitSeekFailureStatus(e,typeof req.headers['timeseekrange.dlna.org']==='string'), { 'Content-Length': 0 }); res.end(); } else res.destroy();

@@ -265,7 +265,23 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
     mpeg2TrialStatus:()=>jit.mpeg2TrialStatus(),
     configureMpeg2Trial:(input:unknown)=>jit.configureMpeg2Trial(input),
     jitStatus:()=>jit.status(),
-    async jitMedia(req:IncomingMessage,res:ServerResponse,token:string,generic=false,library=false) {jit.receive(req);try{const c=await load(),db=await index(),e=c?.enabled||db?.enabled?await lookup(`experimental/${generic?'catalog-item':'item'}/${token}`):undefined;if(!e){res.writeHead(404);res.end();return;}const row=library?db?.get(e.objectId.replace('/catalog-item/','/item/')):undefined;await jit.deliver(req,res,library?{...e,revisionedCadence:true}:e,row&&db?(signal,refineMpeg2,refineFields)=>background.prioritize(db,row,signal,refineMpeg2,refineFields):undefined);}catch{if(!res.headersSent&&!res.destroyed)res.writeHead(503);if(!res.destroyed)res.end();}},
+    async jitMedia(req:IncomingMessage,res:ServerResponse,token:string,generic=false,library=false) {
+      jit.receive(req);
+      try{
+        const c=await load(),db=await index();
+        const e=c?.enabled||db?.enabled?await lookup(`experimental/${generic?'catalog-item':'item'}/${token}`):undefined;
+        if(!e){res.writeHead(404);res.end();return;}
+        const row=library?db?.get(e.objectId.replace('/catalog-item/','/item/')):undefined;
+        const end=await jit.deliver(req,res,library?{...e,revisionedCadence:true}:e,
+          row&&db?(signal,refineMpeg2,refineFields)=>background.prioritize(db,row,signal,refineMpeg2,refineFields):undefined);
+        const latest=end!==undefined&&row?db?.get(row.objectId):undefined;
+        if(db&&latest?.analysisKey===row?.analysisKey&&latest?.probeStatus==='ready'&&latest.metadata&&latest.durationSeconds!==undefined){
+          const previous=latest.metadata as {movPresentation?:{end:number}|null};
+          if(previous.movPresentation===undefined&&db.setMetadata(latest.objectId,e.fingerprint,{...previous,movPresentation:{end}},latest.durationSeconds))
+            trace('CATALOG_PRESENTATION_END',{sourceId:latest.objectId,end});
+        }
+      }catch{if(!res.headersSent&&!res.destroyed)res.writeHead(503);if(!res.destroyed)res.end();}
+    },
     async imageMedia(req:IncomingMessage,res:ServerResponse,token:string){const db=await index(),r=db?.get(`experimental/item/${token}`);if(!r||r.container!=='webp'||r.availability!=='available'){res.writeHead(404);res.end();return;}return images.deliver(req,res,r,await jit.client(req));},
     async entry(objectId: string) { return lookup(objectId); },
     async decide(request: import('./playback-shadow.js').ShadowRequest) {
