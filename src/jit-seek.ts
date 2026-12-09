@@ -146,7 +146,41 @@ export class JitSeekUnavailableError extends Error {
 export function jitSeekFailureStatus(error:unknown,timeSeekRequested:boolean):416|503{
  return timeSeekRequested&&error instanceof JitSeekUnavailableError&&error.lastPicture!==undefined?416:503;
 }
-export async function resolveJitSeek(source:string,cache:SeekCache,requested:number,signal?:AbortSignal,timeBase?:string){assert.ok(requested>=0&&requested<cache.duration);assert.ok((cache.scannedThrough??cache.duration)>requested,'Seek exceeds validated checkpoint coverage');const target=Math.ceil(requested*90000);let anchor=cache.timestampSource==='decoded'?cache.checkpoints[0]:cache.checkpoints.filter(p=>p.pts<=target).at(-1)??cache.checkpoints[0];let last=anchor.lastRetainedTimestamp,firstVideoTicks:number|undefined,indexFallback:string|undefined,lastPicture:{pts:number;duration:number}|undefined,anchorFound=cache.timestampSource==='decoded';
+const seekResolutions=new SharedJitJobs<JitSeekPlan>();
+const resolvedSeekPlans=new Map<string,JitSeekPlan>();
+const MAX_RESOLVED_SEEKS=32;
+
+/** A successful local resolution can be reused by HEAD and GET. Only a
+ * validated checkpoint version participates; commit results for the same file
+ * fingerprint and exact requested time. The caller still owns its cancellation. */
+export async function resolveJitSeek(source:string,cache:SeekCache,requested:number,signal?:AbortSignal,timeBase?:string){
+ signal?.throwIfAborted();
+ if(!cache.checksum||path.resolve(source)!==cache.fingerprint.path||cache.timestampSource!=='packet')
+  return resolveJitSeekFromSource(source,cache,requested,signal,timeBase);
+ const key=JSON.stringify([cache.fingerprint,cache.checksum,requested,timeBase]);
+ const checkSource=async()=>{
+  const st=await fs.stat(source);
+  assert.equal(st.size,cache.fingerprint.size,'Seek source size changed');
+  assert.equal(st.mtimeMs,cache.fingerprint.mtimeMs,'Seek source timestamp changed');
+ };
+ await checkSource();signal?.throwIfAborted();
+ const ready=resolvedSeekPlans.get(key);
+ if(ready){
+  resolvedSeekPlans.delete(key);resolvedSeekPlans.set(key,ready);
+  return {...ready,anchor:{...ready.anchor}};
+ }
+ const resolved=await seekResolutions.run(key,async jobSignal=>{
+  const plan=await resolveJitSeekFromSource(source,cache,requested,jobSignal,timeBase);
+  await checkSource();jobSignal.throwIfAborted();
+  resolvedSeekPlans.set(key,plan);
+  if(resolvedSeekPlans.size>MAX_RESOLVED_SEEKS)resolvedSeekPlans.delete(resolvedSeekPlans.keys().next().value!);
+  return plan;
+ },signal);
+ signal?.throwIfAborted();
+ return {...resolved,anchor:{...resolved.anchor}};
+}
+
+async function resolveJitSeekFromSource(source:string,cache:SeekCache,requested:number,signal?:AbortSignal,timeBase?:string){assert.ok(requested>=0&&requested<cache.duration);assert.ok((cache.scannedThrough??cache.duration)>requested,'Seek exceeds validated checkpoint coverage');const target=Math.ceil(requested*90000);let anchor=cache.timestampSource==='decoded'?cache.checkpoints[0]:cache.checkpoints.filter(p=>p.pts<=target).at(-1)??cache.checkpoints[0];let last=anchor.lastRetainedTimestamp,firstVideoTicks:number|undefined,indexFallback:string|undefined,lastPicture:{pts:number;duration:number}|undefined,anchorFound=cache.timestampSource==='decoded';
  // Ambiguous packet timelines require decoding from the beginning: FFmpeg's best-effort
  // timestamp fault counters reset on decoder restart. A later keyframe alone cannot
  // reproduce those counters. Read the validated compact timeline, then pre-roll from 0.
