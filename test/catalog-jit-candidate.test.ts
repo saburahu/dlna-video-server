@@ -34,7 +34,7 @@ test('new admission rejects absent audio, unsupported pixel depth and ambiguous 
  const ten=entry();ten.lightweightProbe.streams[0].pix_fmt='yuv420p10le';assert.equal(catalogJitCandidate(ten,p,cap),undefined);
  const multi=entry();multi.lightweightProbe.streams.push({...multi.lightweightProbe.streams[0]});assert.equal(catalogJitCandidate(multi,p,cap),undefined);
 });
-test('video-only MP4 uses the AVC executor only when the target allows absent audio',()=>{
+test('video-only AVC follows receiver audio requirements for MP4 and Matroska',()=>{
  const e=entry(),policy=structuredClone(p);
  policy.policy.profiles[0].audio.value.allowAbsent=true;
  e.lightweightProbe.format.format_name='mov,mp4';
@@ -43,6 +43,9 @@ test('video-only MP4 uses the AVC executor only when the target allows absent au
  assert.equal(plan?.strategy,'video-transcode');
  assert.ok(plan&&'videoOnly' in plan&&plan.videoOnly&&plan.audio===undefined);
  e.lightweightProbe.format.format_name='matroska';
+ const matroska=catalogJitCandidate(e,policy,cap)?.execution;
+ assert.ok(matroska&&'videoOnly' in matroska&&matroska.videoOnly&&matroska.audio===undefined);
+ policy.policy.profiles[0].audio.value.allowAbsent=false;
  assert.equal(catalogJitCandidate(e,policy,cap),undefined);
 });
 test('cached metadata selects observed target through pure decision; cadence stays runtime-evaluated',()=>{

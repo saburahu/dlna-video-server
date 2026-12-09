@@ -20,7 +20,7 @@ export function planJitExecution(source:MediaCharacteristics, candidate:Decision
   const high=avcFrameRate==='60000/1001'?AVC_5994_JIT:undefined;
   assert.ok(v.codec===r.codec&&v.profile===(high?.profile??r.profile)&&v.level===(high?.level??r.level)&&v.codedWidth===r.width&&v.codedHeight===r.codedHeight&&v.scan==='progressive'&&v.bitDepth===8&&v.chroma==='420'&&v.maxDpbFrames>=(high?.refs??r.refs)&&v.maxBitrate>=r.vbvRate&&v.maxCpbBits>=r.vbvSize,'Target not supported by certified encoder recipe');
   assert.ok(a.codec==='aac'&&a.format==='mpeg2-aac-lc'&&a.maxChannels>=r.audioChannels&&a.sampleRates.includes(r.audioRate)&&t.profileName==='AVC_TS_JP_AAC_T'&&t.mime==='video/vnd.dlna.mpeg-tts'&&t.framing==='jp-content-packet'&&t.seek==='time','Target audio/transport not connected');
-  assert.ok(!videoOnly||a.allowAbsent&&source.transport.container==='mp4','Video-only AVC requires an MP4-family source and a target allowing absent audio');
+  assert.ok(!videoOnly||a.allowAbsent,'Video-only AVC requires a target allowing absent audio');
   assertJitSource(source,hdr,videoOnly,true);
   assert.ok(videoOnly||candidate.transforms.some(x=>x.kind==='audio-format-normalization'),'Executor would perform audio work outside decision');
   assert.ok(candidate.transforms.some(x=>['video-codec','resize','profile-level-normalization','video-format-normalization','cadence-normalization'].includes(x.kind)),'Executor would perform video work outside decision');

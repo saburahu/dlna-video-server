@@ -48,17 +48,13 @@ export function avcHighRateCandidate(probe:any):boolean {
  if(hdrNormalizationPlan(probe)?.highRateInput)return true;
  const video=singleVideo(probe),rate=headerFrameRate(video?.r_frame_rate),average=headerFrameRate(video?.avg_frame_rate);
  const oriented=verifiedOrientedMov(probe,video);
- const hasAudio=probe.streams.some((stream:any)=>stream.codec_type==='audio');
  const progressive=video?.field_order==='progressive'||(oriented||avcSdrPixelConversion(video))&&video?.codec_name==='hevc'&&!video.field_order&&probe.inputPictureStructure==='frame-sequence';
  return !!video && rate!==undefined && average!==undefined && average>=55 &&
   (nominalAvc60(rate,headerFrameRate(video.time_base)) ? average<=61 : oriented&&rate>60&&average>61) &&
   ['h264','hevc'].includes(video.codec_name)&&progressive&&(video.pix_fmt==='yuv420p'||video.pix_fmt==='yuvj420p'&&video.color_range==='pc'||avcSdrPixelConversion(video)) &&
   ['tv','pc'].includes(video.color_range)&&[video.color_space,video.color_primaries,video.color_transfer].every(value=>value==='bt709') &&
   (oriented||!video.tags?.rotate&&!video.side_data_list?.some((item:any)=>/display matrix/i.test(item.side_data_type??''))) &&
-  !video.side_data_list?.some((item:any)=>/dovi|mastering display|content light/i.test(item.side_data_type??'')) &&
-  // The MP4 video-only clock is supported. For inputs with audio, the output
-  // mapping determines the audio contract independently of the video grid.
-  (hasAudio||formats.includes('mp4'));
+  !video.side_data_list?.some((item:any)=>/dovi|mastering display|content light/i.test(item.side_data_type??''));
 }
 
 export function avcHighRateEligible(probe:any):boolean {
