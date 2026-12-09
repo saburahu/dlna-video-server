@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {jitEncoderArguments,sdrEncoderSelection} from '../src/jit-video-arguments.js';
+import {jitEncoderArguments,sdrEncoderSelection,selectJitVideoExecution} from '../src/jit-video-arguments.js';
 import {jitArguments} from '../src/jit-stream.js';
 import {COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
 
@@ -41,4 +41,20 @@ test('CUDA rendering and NVENC encoding can be combined without replacing the au
     assert.match(result[result.indexOf('-vf')+1],/scale_cuda=.*hwdownload,format=nv12/);
     assert.equal(result[result.indexOf('-c:v')+1],'h264_nvenc');
     assert.deepEqual(result.slice(result.indexOf('-mpegts_copyts')),base.slice(base.indexOf('-mpegts_copyts')));
+});
+
+test('production selects the HDR worker plan and keeps encoder preference independent',()=>{
+    const hdr={version:'hlg1000-sdr203-bt2446a-v2a',input:{width:3840},amfGeometry:true,highRateInput:true} as
+        NonNullable<Parameters<typeof selectJitVideoExecution>[0]['hdr']>;
+    const base={mpeg2:false,nvencAvailable:true,avcFrameRate:'60000/1001',encoderPreference:'nvenc'};
+    assert.deepEqual(selectJitVideoExecution(base).execution,{kind:'sdr',encode:'nvenc-b1'});
+    assert.deepEqual(selectJitVideoExecution({...base,encoderPreference:undefined}).execution,{kind:'software'});
+    const options={...base,hdr};
+    assert.deepEqual(selectJitVideoExecution(options).execution,{kind:'hdr-pipe'});
+    assert.deepEqual(selectJitVideoExecution({...options,hdrHost:{ready:true,acceleration:'vulkan-video-lanczos-v1'}}).execution,
+        {kind:'hdr',acceleration:'vulkan-video-lanczos-v1'});
+    assert.deepEqual(selectJitVideoExecution({...options,hdrHost:{ready:true,acceleration:'amf-hlg-pq-p010-bilinear-v1'}}).execution,
+        {kind:'hdr',acceleration:'amf-hlg-pq-p010-bilinear-v1'});
+    assert.deepEqual(selectJitVideoExecution({...options,avcFrameRate:undefined,
+        hdrHost:{ready:true,acceleration:'amf-hlg-pq-p010-bilinear-v1'}}).execution,{kind:'hdr-pipe'});
 });

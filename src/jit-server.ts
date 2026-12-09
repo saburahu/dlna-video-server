@@ -3,7 +3,7 @@ import {receiverAvcFrameRate,type ReceiverAvcFrameRate} from './receiver-avc-fra
 import {jitPlaybackProbe} from './mov-audio-selection.js';
 import {cameraTsInput,cameraTsSeek} from './camera-ts-input.js';
 import {startHdrPipeline} from './hdr-jit-pipeline.js';
-import {jitEncoderArguments,sdrEncoderSelection,type JitVideoExecution} from './jit-video-arguments.js';
+import {jitEncoderArguments,selectJitVideoExecution,type JitVideoExecution} from './jit-video-arguments.js';
 import {inspectMovDisplayHeader} from './mov-display-header.js';
 import {inputFacts,movGeometryPlan} from './input-facts.js';
 import {avcHighRateEligible,COMMON_AVC_CFR,commonAvcCadence} from './compatible-container-cfr.js';
@@ -26,7 +26,7 @@ import {legacyAudioEndpoint,legacyAudioStart,verifyShortAudioEndpoint} from './l
 import {validateJitSegmentEnd,sourceAudioEndpoint} from './jit-segment.js';
 import {QuantizedSelection,quantizedVideoTimestamp,validateQuantizedPolicy,type QuantizedTimingPolicy} from './quantized-timing.js';
 import {AvcInputAudioAudit,JitAudioClock} from './jit-audio-clock.js';
-import {hdrExecutionRoute,hdrHostCapability,hdrNormalizationPlan,requireHdrFilters} from './hdr-normalization.js';
+import {hdrHostCapability,hdrNormalizationPlan,requireHdrFilters} from './hdr-normalization.js';
 import {HdrDecodedAudit} from './hdr-decoded-audit.js';
 import {HdrOutputColourAudit} from './hdr-output-colour.js';
 import {FfmpegLogLines} from './ffmpeg-log-lines.js';
@@ -167,19 +167,15 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
  const audioStream=probe.streams.find((s:any)=>s.codec_type==='audio'),[an,ad]=String(audioStream?.time_base).split('/').map(Number);
  const sourceTolerance=Math.max(2/48000,Math.min(.003,2*an/ad));
  const normalizeAudioClock=!mpeg2&&!config.dualAudio&&audioStream&&!executionPlan.reconcileAudioTimeline&&repairedAudioEnd===undefined&&Number.isFinite(sourceTolerance)?sourceTolerance:undefined;
- const hdrRoute=hdrExecutionRoute(hdrHostCapability(),hdr,config.avcFrameRate),hdrAcceleration=hdrRoute?.acceleration;
- const sdrVideoExecution=runtime?.sdrVideoExecution;
- assert(!sdrVideoExecution||(!hdr&&!mpeg2),'Explicit SDR rendering only applies to AVC SDR');
  const encoderPreference=process.env.PT3_AVC_JIT_ENCODER;
- const encoderSelection=sdrEncoderSelection(encoderPreference,{
-  avc5994:config.avcFrameRate==='60000/1001',sdr:!hdr&&!mpeg2,nvencAvailable:capabilities?.candidates.nvenc.available===true
+ const selection=selectJitVideoExecution({
+  hdr,hdrHost:hdrHostCapability(),avcFrameRate:config.avcFrameRate,mpeg2,
+  sdrExecution:runtime?.sdrVideoExecution,encoderPreference,nvencAvailable:capabilities?.candidates.nvenc.available===true
  });
- const videoExecution:JitVideoExecution=hdrAcceleration?{kind:'hdr',acceleration:hdrAcceleration}
-  :encoderSelection.encoder==='h264_nvenc'?{...sdrVideoExecution,kind:'sdr',encode:'nvenc-b1'}
-  :sdrVideoExecution??{kind:'software'};
- if(encoderPreference==='nvenc')log('AVC_ENCODER_SELECTION',{connectionId,...encoderSelection});
- await runJitVideoAttempts(videoExecution,res,runEncoder,error=>log('GPU_STARTUP_FALLBACK',{connectionId,backend:error.backend,reason:error.message,attempt:2}));
+ if(encoderPreference==='nvenc')log('AVC_ENCODER_SELECTION',{connectionId,...selection.encoderSelection});
+ await runJitVideoAttempts(selection.execution,res,runEncoder,error=>log('GPU_STARTUP_FALLBACK',{connectionId,backend:error.backend,reason:error.message,attempt:2}));
  async function runEncoder(videoExecution:JitVideoExecution,executionAttempt:number){
+  const hdrAcceleration=videoExecution.kind==='hdr'?videoExecution.acceleration:undefined;
   if(executionAttempt===2){
    const current=await fs.stat(config.source);
    assert.equal(current.size,sourceBefore.size);assert.equal(current.mtimeMs,sourceBefore.mtimeMs);
@@ -190,11 +186,11 @@ export async function createJitServer(config:JitConfig,runtime?:JitRuntimeInput)
  const inputAudioAudit=normalizeAudioClock===undefined?undefined:new AvcInputAudioAudit(normalizeAudioClock);
  const declaredAudioStart=Number(audioStream?.start_time);
  const expectedAudioStart=audioStartEvidence?.start??(inputAudioAudit&&Number.isFinite(declaredAudioStart)?Math.max(0,declaredAudioStart):undefined);
- const audioClock=audioStream?new JitAudioClock(48000,inputAudioAudit?2/48000:sourceTolerance):undefined;assert.ok(!res.destroyed,'Client disconnected before encoder start');assert.equal(executors,0,'Previous encoder must exit before replacement');const clockAudit=config.experimentalClock?new QuantizedSelection(config.experimentalClock,minimum):undefined;const encodeAt=performance.now(),baseArgs=mpeg2?(colorNormalized?normalizedMpeg2Arguments(mpeg2JitArguments(config.source,endSeconds,executionPlan,seek),colorNormalized):mpeg2JitArguments(config.source,endSeconds,executionPlan,seek)):jitArguments(config.source,minimum,endSeconds,seek,config.experimentalClock,config.encoderNominalRate,{...executionPlan,normalizeAudioClock}),videoArgs=fieldTrial?mpeg2FieldTrialArguments(baseArgs,!!seek):baseArgs,args=config.dualAudio?withDualAudioArguments(videoArgs,config.dualAudio):videoArgs,encoderArgs=jitEncoderArguments(args,videoExecution),hdrJob=videoExecution.kind!=='hdr'&&hdr?.version==='hlg1000-sdr203-bt2446a-v2a'?startHdrPipeline(encoderArgs,(category,detail)=>log(category,{connectionId,...detail as object})):undefined,child=hdrJob?.child??spawn(ffmpeg(),encoderArgs,{windowsHide:true,stdio:pipeAudits?['ignore','pipe','pipe','pipe','pipe']:['ignore','pipe','pipe']});executors++;maxConcurrentExecutors=Math.max(maxConcurrentExecutors,executors);log('EXECUTOR_START',{connectionId,executionAttempt,pid:child.pid,args:encoderArgs,seek,secondsSinceRequest:(performance.now()-begin)/1000});let tail='',failed:Error|undefined,lastProgress=Date.now();const exit=new Promise<void>((resolve,reject)=>{child.once('error',reject);child.once('close',async code=>{let colourError:unknown;try{await hdrJob?.done;}catch(e){colourError=e;}executors--;log('EXECUTOR_EXIT',{connectionId,executionAttempt,pid:child.pid,code,secondsSinceRequest:(performance.now()-begin)/1000});if(hdrAcceleration&&code!==0&&!res.destroyed)log('HDR_ACCELERATION_FAILED',{connectionId,recipe:hdrAcceleration,code,diagnostic:tail.slice(-4096)});if(code===0&&!colourError){resolve();return;}
+ const audioClock=audioStream?new JitAudioClock(48000,inputAudioAudit?2/48000:sourceTolerance):undefined;assert.ok(!res.destroyed,'Client disconnected before encoder start');assert.equal(executors,0,'Previous encoder must exit before replacement');const clockAudit=config.experimentalClock?new QuantizedSelection(config.experimentalClock,minimum):undefined;const encodeAt=performance.now(),baseArgs=mpeg2?(colorNormalized?normalizedMpeg2Arguments(mpeg2JitArguments(config.source,endSeconds,executionPlan,seek),colorNormalized):mpeg2JitArguments(config.source,endSeconds,executionPlan,seek)):jitArguments(config.source,minimum,endSeconds,seek,config.experimentalClock,config.encoderNominalRate,{...executionPlan,normalizeAudioClock}),videoArgs=fieldTrial?mpeg2FieldTrialArguments(baseArgs,!!seek):baseArgs,args=config.dualAudio?withDualAudioArguments(videoArgs,config.dualAudio):videoArgs,encoderArgs=jitEncoderArguments(args,videoExecution),hdrJob=videoExecution.kind==='hdr-pipe'?startHdrPipeline(encoderArgs,(category,detail)=>log(category,{connectionId,...detail as object})):undefined,child=hdrJob?.child??spawn(ffmpeg(),encoderArgs,{windowsHide:true,stdio:pipeAudits?['ignore','pipe','pipe','pipe','pipe']:['ignore','pipe','pipe']});executors++;maxConcurrentExecutors=Math.max(maxConcurrentExecutors,executors);log('EXECUTOR_START',{connectionId,executionAttempt,pid:child.pid,args:encoderArgs,seek,secondsSinceRequest:(performance.now()-begin)/1000});let tail='',failed:Error|undefined,lastProgress=Date.now();const exit=new Promise<void>((resolve,reject)=>{child.once('error',reject);child.once('close',async code=>{let colourError:unknown;try{await hdrJob?.done;}catch(e){colourError=e;}executors--;log('EXECUTOR_EXIT',{connectionId,executionAttempt,pid:child.pid,code,secondsSinceRequest:(performance.now()-begin)/1000});if(hdrAcceleration&&code!==0&&!res.destroyed)log('HDR_ACCELERATION_FAILED',{connectionId,recipe:hdrAcceleration,code,diagnostic:tail.slice(-4096)});if(code===0&&!colourError){resolve();return;}
  const error=new Error(`FFmpeg exit ${code}: ${colourError??tail}`);
  const hardware=code!==null&&!failed&&!res.destroyed&&!res.headersSent&&firstDecodedAt===undefined&&firstDecodedSeconds===undefined
   ?sdrHardwareInitializationFailure(videoExecution,encoderArgs,tail):undefined;
- reject(hardware?new JitHardwareInitializationError(hardware,error):error);});});void exit.catch(()=>{});if(hdrRoute)log('HDR_EXECUTION_ROUTE',{connectionId,recipe:hdrRoute.recipe,reason:hdrRoute.reason});if(pipeAudits)pipeAudits.forEach((audit:AacPipeAudit,i:number)=>{
+ reject(hardware?new JitHardwareInitializationError(hardware,error):error);});});void exit.catch(()=>{});if(selection.hdrRoute)log('HDR_EXECUTION_ROUTE',{connectionId,recipe:selection.hdrRoute.recipe,reason:selection.hdrRoute.reason});if(pipeAudits)pipeAudits.forEach((audit:AacPipeAudit,i:number)=>{
  const fail=(e:unknown)=>{failed=e as Error;log('AUDIO_CLOCK_ERROR',{track:i,error:String(e)});child.kill();res.destroy(failed);};
  (child.stdio[i+3] as import('node:stream').Readable).on('data',(b:Buffer)=>{try{audit.consume(b);}catch(e){fail(e);}}).on('error',fail);
 });const automaticInputAudit=(config.receiverCfr===COMMON_AVC_CFR||mpeg2Input?.eligible||colorNormalized||fieldTrial)?new AutomaticCfrInputAudit(mpeg2?mpeg2AuditPresentationStart(encoderArgs,seek):(seek?.firstVideoTicks??0)/90000,(previous,current)=>log('INPUT_VIDEO_INTERVAL',{previous,current,intervalSeconds:current-previous,classification:'unresolved input characteristic; not repaired by CFR'}),(mpeg2||config.receiverCfr===COMMON_AVC_CFR)?at=>log('INPUT_HIGH_CADENCE',{connectionId,at,outputFps:config.avcFrameRate??'30000/1001',...(fieldTrial?{fieldRate:'60000/1001'}:{}),quality:'dense input interval; the fixed output grid can omit input pictures'}):undefined,mpeg2&&!!mpeg2Input?.requiresLowCadence&&mpeg2BoundedVfr(probe),fieldTrial ? .125 : undefined):undefined;const decodedColorAudit=colorNormalized?new Mpeg2ColorDecodedAudit(probe.streams.find((s:any)=>s.codec_type==='video').width,probe.streams.find((s:any)=>s.codec_type==='video').height,colorNormalized):undefined;const ordinaryColorAudit=mpeg2&&!colorNormalized?new Mpeg2DecodedSafetyAudit():undefined;const hdrAudit=hdr?new HdrDecodedAudit(hdr,hdrAcceleration,(state,counts)=>log('HDR_COLOUR_EVIDENCE',{connectionId,state,counts})):undefined;

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import {hdrExecutionRoute,type HdrHostCapability,type HdrNormalizationPlan} from './hdr-normalization.js';
 import {HDR_AMF_RECIPE, HDR_VULKAN_RECIPE, hdrAmfArguments, hdrVulkanArguments, type HdrAcceleration} from './hdr-jit-pipeline.js';
 import {sdrHardwareArguments, type HardwareVideoInput, type ResizedYuvSurface} from './video-processing-stage.js';
 
 export type JitVideoExecution =
     | {kind:'software'}
+    | {kind:'hdr-pipe'}
     | {kind:'hdr'; acceleration:HdrAcceleration; encode?:'nvenc-b1'}
     | {kind:'sdr'; decode?:{input:HardwareVideoInput; surface:ResizedYuvSurface}; encode?:'nvenc-b1'};
 
@@ -18,12 +20,36 @@ export function sdrEncoderSelection(preference:string|undefined, options:{
     return {encoder:'h264_nvenc',reason:'explicit host preference for the SDR AVC 59.94p configuration'};
 }
 
+/** Resolve the render/encode stages once for the request. Delivery and
+ * startup recovery consume the same selected execution plan. */
+export function selectJitVideoExecution(options:{
+    hdr?:HdrNormalizationPlan;
+    hdrHost?:HdrHostCapability;
+    avcFrameRate?:string;
+    mpeg2:boolean;
+    sdrExecution?:Extract<JitVideoExecution,{kind:'sdr'}>;
+    encoderPreference?:string;
+    nvencAvailable:boolean;
+}) {
+    const sdr=!options.hdr&&!options.mpeg2;
+    assert.ok(!options.sdrExecution||sdr,'Explicit SDR rendering only applies to AVC SDR');
+    const hdrRoute=hdrExecutionRoute(options.hdrHost,options.hdr,options.avcFrameRate);
+    const encoderSelection=sdrEncoderSelection(options.encoderPreference,{
+        avc5994:options.avcFrameRate==='60000/1001',sdr,nvencAvailable:options.nvencAvailable
+    });
+    const execution:JitVideoExecution=hdrRoute
+        ?hdrRoute.acceleration?{kind:'hdr',acceleration:hdrRoute.acceleration}:{kind:'hdr-pipe'}
+        :encoderSelection.encoder==='h264_nvenc'?{...options.sdrExecution,kind:'sdr',encode:'nvenc-b1'}
+        :options.sdrExecution??{kind:'software'};
+    return {execution,hdrRoute,encoderSelection};
+}
+
 export function jitEncoderArguments(base:readonly string[], execution:JitVideoExecution):string[] {
     const result=execution.kind==='hdr'
         ? execution.acceleration===HDR_AMF_RECIPE?hdrAmfArguments(base):hdrVulkanArguments(base)
         : execution.kind==='sdr'&&execution.decode
             ?sdrHardwareArguments(base,execution.decode.input,execution.decode.surface):[...base];
-    if(execution.kind!=='software'&&execution.encode==='nvenc-b1'){
+    if((execution.kind==='sdr'||execution.kind==='hdr')&&execution.encode==='nvenc-b1'){
         assert.ok(execution.kind==='sdr'||execution.acceleration===HDR_VULKAN_RECIPE,'NVENC HDR comparison requires the direct Vulkan stage');
         const expect=(flag:string,value:string)=>{
             const i=result.indexOf(flag);
