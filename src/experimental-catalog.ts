@@ -256,7 +256,7 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
     isJit:async(objectId:string,remote:string)=>{const e=await lookup(objectId);return !!e&&(await jit.decorate(e,remote)).jit!==undefined;},
     client:async(req:IncomingMessage)=>direct.client(req,await jit.client(req)),
     async directMedia(req:IncomingMessage,res:ServerResponse,token:string){if(!await integrationEnabled()){res.writeHead(404);res.end();return;}return direct.deliver(req,res,await lookup(`experimental/catalog-item/${token}`));},
-    observeClient:(req:IncomingMessage,xml='')=>jit.observeClient(req,xml),
+    observeClient:(req:IncomingMessage,xml='',forBrowse=false)=>jit.observeClient(req,xml,forBrowse),
     automaticIdle:()=>jit.automaticIdle(),
     clientDiagnostics:()=>jit.clientDiagnostics(),
     automaticStatus:()=>jit.automaticStatus(),

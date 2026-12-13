@@ -94,6 +94,30 @@ test('background identity cache deduplicates work, expires/rechecks, survives re
  await restarted.observe('127.0.0.1',bdrUA,bdrBrowse,true);assert.equal(restarted.resolve(p,'127.0.0.1').reason,'conflicting-request-implementations');
 });
 
+test('the first Browse after endpoint expiry shares renewal and keeps the admitted playback URL',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'auto-browse-renewal-'));
+ let now=Date.now(),calls=0;
+ let finishRenewal!:(endpoints:ReturnType<typeof endpoint>[])=>void;
+ const renewal=new Promise<ReturnType<typeof endpoint>[]>(resolve=>{finishRenewal=resolve;});
+ const peer='127.0.0.1',p=policy();
+ const m=createAutomaticJitClients(dir,()=>{},async()=>++calls===1?[endpoint()]:renewal,()=>now);
+ t.after(async()=>{finishRenewal([]);await m.close();await fs.rm(dir,{recursive:true,force:true});});
+ await m.observe(peer,intelUA,'',true,true);
+ await m.idle();
+ const before=m.resolve(p,peer).binding;
+ assert.ok(before);
+ await m.observe(peer,intelUA,'',true,true);
+ assert.equal(calls,1,'fresh Browse does not probe again');
+
+ now+=300001;
+ assert.equal(m.resolve(p,peer).binding,undefined);
+ const browse=()=>m.observe(peer,intelUA,'',true,true).then(()=>m.resolve(p,peer).binding);
+ const responses=[browse(),browse()];
+ await new Promise<void>(resolve=>setImmediate(resolve));
+ assert.equal(calls,2,'concurrent Browse requests share one renewal');
+ finishRenewal([endpoint()]);
+ assert.deepEqual(await Promise.all(responses),[before,before]);
+});
 test('failed endpoint renewal never marks old capability fresh, and automatic-disabled admits no unregistered client',async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'auto-failure-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));let now=Date.now(),fail=false;const p=policy();
  const m=createAutomaticJitClients(dir,()=>{},async()=>{if(fail)throw Error('peer unavailable');return [endpoint()];},()=>now);

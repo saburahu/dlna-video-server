@@ -684,8 +684,8 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
     }
     if (url.pathname.startsWith("/upnp/control/") && req.method === "POST") {
       const payload = await body(req, 256 * 1024);
-      await experimentalCatalog.observeClient(req,payload);
       const action = String(req.headers.soapaction || "").replaceAll('"', "").split("#").pop() || "";
+      await experimentalCatalog.observeClient(req,payload,action === 'Browse');
       const profile = profiles[settings.profile] || profiles.standard;
       let browse = action === 'Browse' ? browseRequest(payload) : undefined;
       const programmeRequestedId=browse?.objectId;

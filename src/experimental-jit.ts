@@ -344,8 +344,8 @@ export function createExperimentalJit(directory: string, trace: JitTrace, overri
   }
   return {
     receive,
-    async observeClient(req:IncomingMessage,xml=''){
-      const p=await policy();await automatic.observe(await this.client(req),req.headers,xml,p?.automaticClients?.enabled&&p.automaticClients.version===AUTOMATIC_CLIENT_VERSION);
+    async observeClient(req:IncomingMessage,xml='',forBrowse=false){
+      const p=await policy();await automatic.observe(await this.client(req),req.headers,xml,p?.automaticClients?.enabled&&p.automaticClients.version===AUTOMATIC_CLIENT_VERSION,forBrowse);
     },
     automaticIdle:()=>automatic.idle(),
     async avcFrameRateStatus(){await policy();return avcSettings.inspect();},

@@ -9,6 +9,7 @@ import {readShadowJson,saveShadowJson} from './playback-shadow-store.js';
 import type {ExperimentalJitPolicy} from './experimental-jit.js';
 import type {MediaProfileDefinition} from './playback-decision.js';
 
+const BROWSE_RENEWAL_TIMEOUT_MS=3000;
 export const AUTOMATIC_CLIENT_VERSION='family-candidate-v1';
 export interface AutomaticClientResolution {compatibilityAxes?:ReturnType<typeof receiverCompatibilityAxes>;reason:string;binding?:string;endpoint?:DiscoveredClientEndpoint;profile?:MediaProfileDefinition;trial?:JitClientTrial;context?:ReturnType<typeof classifyRequestContext>;evidence?:typeof FAMILY_RECEIVE_EVIDENCE[number];observed?:{fresh:boolean;endpoints:DiscoveredClientEndpoint[];requests:FamilySignal[]}}
 /** Recipe-pinned empirical associations. Counts/references are observations,
@@ -41,8 +42,8 @@ export function automaticClientSelection(endpoints:readonly DiscoveredClientEndp
  return {reason:'empirical-family-candidate',endpoint,profile,trial,context,evidence,compatibilityAxes:receiverCompatibilityAxes(endpoint.features,endpoint.capability.sink,endpoint.capability.playbackProfile,requests,endpoints.map(e=>e.features))};
 }
 
-/** Bounds both peer state and read-only jobs. Browse only observes/enqueues: no
- * network wait, source analysis, codec probe or encoder on its response path. */
+/** Bounds both peer state and read-only jobs. Browse can join a pending
+ * renewal of a previously verified endpoint. Initial discovery stays in the background. */
 export function createAutomaticJitClients(directory:string,trace:(event:string,detail:unknown)=>void,discover=discoverClientEndpoints,now=()=>Date.now()){
  type State={requests:FamilySignal[];endpoints:DiscoveredClientEndpoint[];at:number;checked:number;nonce:string;locators?:DiscoveredClientEndpoint['device'][];failures?:number;retryAt?:number};
  const states=new Map<string,State>(),pending=new Map<string,Promise<void>>();let tail=Promise.resolve(),closed=false,loading:Promise<void>|undefined,revision=0;
@@ -64,7 +65,7 @@ export function createAutomaticJitClients(directory:string,trace:(event:string,d
    states.set(ip,{requests:[],endpoints:[],at:s.at,checked:0,nonce:randomUUID(),locators:(s.locators??s.endpoints.map(e=>e.device)).slice(0,12)});
   }
  }catch(e){trace('AUTO_CLIENT_CACHE_READ_FAILED',{error:String(e)});}})();}
- async function observe(remote:string,headers:Record<string,unknown>,xml='',enabled=false){
+ async function observe(remote:string,headers:Record<string,unknown>,xml='',enabled=false,forBrowse=false){
   if(!enabled||closed)return;await load();const ip=remote.replace(/^::ffff:/,''),t=now();
   const signals=requestFamilyFeatures(headers,xml);let s=states.get(ip);if(!signals.length&&!s)return;
   if(!s||t-s.at>86400000){
@@ -75,7 +76,13 @@ export function createAutomaticJitClients(directory:string,trace:(event:string,d
   s.requests=classifyClientFamily([...s.requests,...signals]).evidence;if(previousRequestFingerprint!==classifyClientFamily(s.requests).fingerprint)revision++;
   if(signals.length)s.at=t;states.delete(ip);states.set(ip,s);
   if(states.size>128){const oldest=states.keys().next().value!;cancelTimer(oldest);waitLogs.delete(oldest);states.delete(oldest);}
-  if(fresh(s)||pending.has(ip))return;
+  if(fresh(s))return;
+  const waitForRenewal=forBrowse&&s.endpoints.length>0;
+  const existing=pending.get(ip);
+  if(existing){
+   if(waitForRenewal)await awaitBrowseRenewal(existing);
+   return;
+  }
   if(s.retryAt&&t<s.retryAt){
    if(waitLogs.get(ip)!==s.retryAt){waitLogs.set(ip,s.retryAt);trace('AUTO_CLIENT_RETRY_WAIT',{remoteIp:ip,retryAt:new Date(s.retryAt).toISOString(),failures:s.failures});}
    schedule(ip,s);return;
@@ -104,6 +111,16 @@ export function createAutomaticJitClients(directory:string,trace:(event:string,d
    try{await persist();}catch(e){trace('AUTO_CLIENT_CACHE_WRITE_FAILED',{remoteIp:ip,error:String(e)});}
   }).finally(()=>{pending.delete(ip);if(states.get(ip)===state&&state.retryAt)schedule(ip,state);});
   pending.set(ip,job);tail=job.catch(()=>{});
+  if(waitForRenewal)await awaitBrowseRenewal(job);
+ }
+ async function awaitBrowseRenewal(job:Promise<void>){
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try{
+   await Promise.race([job,new Promise<void>(resolve=>{
+    timer=setTimeout(resolve,BROWSE_RENEWAL_TIMEOUT_MS);
+    timer.unref();
+   })]);
+  }finally{clearTimeout(timer);}
  }
  function resolve(p:ExperimentalJitPolicy,remote:string):AutomaticClientResolution{
   if(p.automaticClients?.version!==AUTOMATIC_CLIENT_VERSION||!p.automaticClients.enabled)return {reason:'automatic-disabled',binding:undefined};
