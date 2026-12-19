@@ -61,9 +61,13 @@ export class FolderIndex {
   const r=id===FOLDER_ROOT?{id,parent:'rec',root_id:'',name:'フォルダ別',sort_key:'',kind:'folder' as const}:this.get(id);if(!r)return;
   return {...r,parent:id===FOLDER_ROOT?r.parent:this.projection(r.parent).parent(r.kind==='folder'?'folders':'media',this.position(r))??r.parent,...(r.kind==='folder'?{children:this.projection(id).page(id,0,1).total}:{})};
  }
- browsePage(id:string,start:number,count:number){
+ browsePage(id:string,start:number,count:number,order?:(rows:FolderRow[])=>FolderRow[]){
   const base=parseVirtual(id)?.base??id;if(base!==FOLDER_ROOT&&this.get(base)?.kind!=='folder')return {total:0,rows:[] as FolderRow[]};const projection=this.projection(base),page=projection.page(id,start,count),lookups=new Map<string,FolderRow>();
-  for(const axis of ['folders','media'] as const){const indices=page.children.filter(c=>c.kind==='entry'&&c.axis===axis).map(c=>c.kind==='entry'?c.index:0);if(!indices.length)continue;const lo=Math.min(...indices),hi=Math.max(...indices);this.axisPage(base,axis,lo,hi-lo+1).forEach((r,i)=>lookups.set(axis+':'+(lo+i),r));}
+  for(const axis of ['folders','media'] as const){const indices=page.children.filter(c=>c.kind==='entry'&&c.axis===axis).map(c=>c.kind==='entry'?c.index:0);if(!indices.length)continue;const lo=Math.min(...indices),hi=Math.max(...indices);const offset=parseVirtual(id)?.start??0;
+   const rows=axis==='media'&&order
+     ?order(this.axisPage(base,axis,offset,1000)).slice(lo-offset,hi-offset+1)
+     :this.axisPage(base,axis,lo,hi-lo+1);
+   rows.forEach((r,i)=>lookups.set(axis+':'+(lo+i),r));}
   return {total:page.total,rows:page.children.map(c=>{if(c.kind==='virtual')return {id:c.id,parent:c.parent,root_id:'',name:c.title,sort_key:'',kind:'folder',children:c.children} as FolderRow;const r=lookups.get(c.axis+':'+c.index)!;return {...r,parent:c.parent,...(r.kind==='folder'?{children:this.projection(r.id).page(r.id,0,1).total}:{})};})};
  }
 

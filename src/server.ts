@@ -22,7 +22,7 @@ import { formatNpt, packetTime, timeSeekProfile, timeSeekSlice } from "./time-se
 import { buildPcrIndex, pcrIndexCacheStatus,cachedPcrSummary,cachedPcrIndex } from "./pcr-index.js";
 import { BitratePacingTransform, PcrPacingTransform } from "./pacing.js";
 import { REGZA_BUFFERED_PROFILE, REGZA_PCR_LEAD_MS } from './playback-policy.js';
-import { deviceXml, scpd, soapResponse, SsdpServer, MediaResource, browseRequest, browsePrograms, browseDIDL } from "./upnp.js";
+import { orderRows, recordingOrder, sortFault, deviceXml, scpd, soapResponse, SsdpServer, MediaResource, browseRequest, browsePrograms, browseDIDL } from "./upnp.js";
 import { createExperimentalCatalog, experimentalCatalogDirectory, experimentalBrowseSoap } from './experimental-catalog.js';
 import { attachShadow } from './playback-shadow.js';
 import { createShadowStore, shadowDirectory } from './playback-shadow-store.js';
@@ -691,6 +691,8 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
       const programmeRequestedId=browse?.objectId;
       const programmeMetadata=programmeProjection.enabled&&browse?.metadata?parseProgrammeId(browse.objectId):null;
       if(programmeMetadata)browse={...browse!,objectId:programmeLegacyId(programmeMetadata)};
+      if(browse && !browse.metadata && !browse.sort)return xml(res,sortFault(),500);
+      const ordered=browse?recordingOrder(programs,browse):programs;
       const picturePage=browse?await pictureTrial.browse(browse,await experimentalCatalog.client(req),baseUrl()):undefined;
       const experimentalPage = browse && await experimentalCatalog.browse(browse, await experimentalCatalog.client(req), baseUrl(), metadata => browseDIDL('0', 0, 0, programs, baseUrl(), profile, metadata),true);
       if (experimentalPage && browse) {
@@ -703,7 +705,7 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
           const request = browse??browseRequest(payload);
           const integrated = !request.metadata && request.objectId==='all' && await experimentalCatalog.libraryEnabled();
           const count = integrated ? Math.min(request.count || 200, 200) : request.count;
-          const selected = browsePrograms(request.objectId, request.start, count, programs, request.metadata).selected;
+          const selected = browsePrograms(request.objectId, request.start, count, ordered, request.metadata).selected;
           const wrapped = new Set(settings.contentPacketProgramIds ?? []);
           if (settings.profile === REGZA_BUFFERED_PROFILE) {
             for (const p of selected) {
@@ -720,13 +722,13 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
       }
       const remote=browse?await experimentalCatalog.client(req):'';
       if(browse&&!experimentalPage){
-        const selected=browsePrograms(browse.objectId,browse.start,browse.count,programs,browse.metadata).selected;
+        const selected=browsePrograms(browse.objectId,browse.start,browse.count,ordered,browse.metadata).selected;
         for(const program of selected){
           const camera=await experimentalCatalog.cameraResource(program,remote,baseUrl());
           if(camera)resources.set(program.id,camera);
         }
       }
-      const libraryPage=browse&&!experimentalPage?await experimentalCatalog.libraryBrowse(browse,remote,baseUrl(),(start,count,metadata,objectId)=>browseDIDL(objectId??browse.objectId,start,count,programs,baseUrl(),profile,metadata,resources,false)):undefined;
+      const libraryPage=browse&&!experimentalPage?await experimentalCatalog.libraryBrowse(browse,remote,baseUrl(),(start,count,metadata,objectId)=>browseDIDL(objectId??browse.objectId,start,count,ordered,baseUrl(),profile,metadata,resources,false)):undefined;
       const folderPage=browse?await experimentalCatalog.folderBrowse(browse,await experimentalCatalog.client(req),baseUrl(),async file=>{
         const p=programs.find(p=>path.resolve(p.filePath).toLowerCase()===path.resolve(file).toLowerCase());if(!p)return;
         const camera=await experimentalCatalog.cameraResource(p,remote,baseUrl());
@@ -737,6 +739,15 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
           try{r=await contentPacketResources([p.id],settings.profile,false);}catch{r.set(p.id,{url:'',size:0,unavailable:true});}
         }
         const xml=browseDIDL(`item:${p.id}`,0,1,[p],baseUrl(),profile,true,r).didl;return /<item\b[\s\S]*?<\/item>/.exec(xml)?.[0];
+      },rows=>{
+        // Keep physical folder aliases and non-recording entries in their original slots.
+        if(!rows.some(r=>r.source_id?.startsWith('item:')))return rows;
+        const files=new Map(programs.filter(p=>p.published).map(p=>[path.resolve(p.filePath).toLowerCase(),p]));
+        const entries=rows.map(r=>r.source_id?.startsWith('item:')?files.get(path.resolve(r.source_path!).toLowerCase()):undefined);
+        const aliases=new Map(entries.flatMap((p,i)=>p?[[p,rows[i]] as const]:[]));
+        const sorted=orderRows([...aliases.keys()],browse!.sort);
+        let index=0;
+        return rows.map((r,i)=>entries[i]?aliases.get(sorted[index++])!:r);
       }):undefined;
       const normalPage=picturePage??folderPage??libraryPage;
       let result = normalPage?experimentalBrowseSoap({...normalPage,updateId:(systemUpdateId+(normalPage.updateId??0))>>>0},systemUpdateId):experimentalPage ? experimentalBrowseSoap({...experimentalPage,updateId:(systemUpdateId+(experimentalPage.updateId??0))>>>0}, systemUpdateId) : soapResponse(action, programmeMetadata?payload.replace(/<ObjectID>[\s\S]*?<\/ObjectID>/,`<ObjectID>${programmeLegacyId(programmeMetadata)}</ObjectID>`):payload, baseUrl(), programs, profile, resources);

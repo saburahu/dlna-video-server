@@ -69,8 +69,11 @@ test('実HTTP: 5000録画のBrowseはページ内もPCR解析しない; GETで�
     if (i === 0) await fs.writeFile(filePath, Buffer.alloc(200 * 188)); else await fs.link(seed, filePath);
     const st = await fs.stat(filePath); catalog.push({ id: i.toString(16), filePath, title: `番組${i}`, size: st.size, modified: st.mtime.toISOString(), published: true, analysis: 'ok' });
   }
+  // Select the wrapped resource at the start of the last date-ordered group.
+  const wrappedId = [...catalog].sort((a,b)=>b.modified.localeCompare(a.modified) || (a.id<b.id?-1:a.id>b.id?1:0))[4000].id;
+  assert.notEqual(wrappedId,'0');
   await fs.writeFile(path.join(data, 'programs.json'), JSON.stringify(catalog));
-  await fs.writeFile(path.join(data, 'settings.json'), JSON.stringify({ port: 0, folders: [media], interfaceAddress: '127.0.0.1', profile: 'regza-zp2-192-paced-ats-minus-500ms', contentPacketProgramIds: ['0', 'fa0'], timeSeekProgramIds: ['fa0'] }));
+  await fs.writeFile(path.join(data, 'settings.json'), JSON.stringify({ port: 0, folders: [media], interfaceAddress: '127.0.0.1', profile: 'regza-zp2-192-paced-ats-minus-500ms', contentPacketProgramIds: ['0', wrappedId], timeSeekProgramIds: [wrappedId] }));
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { cwd: process.cwd(), env: { ...process.env, PT3_DATA_DIR: data, PT3_LOG_DIR: path.join(dir, 'logs'), PT3_DISABLE_SSDP: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(async () => { if (child.exitCode === null) { const ended = once(child, 'exit'); child.kill(); await ended; } await fs.rm(dir, { recursive: true, force: true }); });
   const base = await new Promise<string>((resolve, reject) => {

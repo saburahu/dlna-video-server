@@ -200,14 +200,14 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
       await jit.deliver(req,res,entry);
     },
     libraryEnabled:integrationEnabled,
-    async folderBrowse(request:BrowseInput,remote:string,baseUrl:string,renderTs:(file:string)=>Promise<string|undefined>){
+    async folderBrowse(request:BrowseInput,remote:string,baseUrl:string,renderTs:(file:string)=>Promise<string|undefined>,order?:(rows:FolderRow[])=>FolderRow[]){
       const folderBase=parseVirtual(request.objectId)?.base??request.objectId;
       if(folderBase!==FOLDER_ROOT&&!/^library\/folder(?:-item)?\/[a-f0-9]{32}$/.test(folderBase))return;
       try{
         const db=await index();if(!db?.enabled)return {didl:wrap([]),numberReturned:0,total:0};
         const root:FolderRow={id:FOLDER_ROOT,parent:'rec',root_id:'',name:'フォルダ別',sort_key:'',kind:'folder',children:db.folders.count(FOLDER_ROOT)};
         const object=db.folders.browseGet(request.objectId);
-        const page=request.metadata?{rows:object?[object]:[],total:object?1:0}:object?.kind==='folder'?db.folders.browsePage(object.id,request.start,request.count):{rows:[],total:0};
+        const page=request.metadata?{rows:object?[object]:[],total:object?1:0}:object?.kind==='folder'?db.folders.browsePage(object.id,request.start,request.count,order):{rows:[],total:0};
         const items=await Promise.all(page.rows.map(async r=>{
           if(r.kind==='folder')return folderContainer(r);
           if(r.source_id!.startsWith('item:'))return folderAlias(await renderTs(r.source_path!)??`<item id="unavailable" parentID="all" restricted="1"><dc:title>${escapeXml(r.name)}</dc:title><upnp:class>object.item.videoItem</upnp:class></item>`,r);

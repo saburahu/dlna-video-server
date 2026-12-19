@@ -103,9 +103,54 @@ function container(id: string, parent: string, title: string, children: number) 
   return `<container id="${id}" parentID="${parent}" restricted="1" childCount="${children}"><dc:title>${escapeXml(title)}</dc:title><upnp:class>object.container</upnp:class></container>`;
 }
 export type MediaResource = { url: string; size?: number; durationSeconds?: number; profile?: Profile; protocol?: string; unavailable?: boolean };
+const titleOrder = new Intl.Collator('ja', {numeric:true, sensitivity:'variant'});
+const sortKeys = ['dc:title','dc:date'];
+function parseSort(value:string) {
+  if (!value.trim()) return [];
+  const terms=value.split(',').map(term=>term.trim());
+  return terms.every(term=>/^[+-]/.test(term)&&sortKeys.includes(term.slice(1))) ? terms : null;
+}
+
+export function sortFault() {
+  return soapEnvelope('<s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>709</errorCode><errorDescription>Unsupported or invalid sort criteria</errorDescription></UPnPError></detail></s:Fault>');
+}
+
+// One request-local snapshot for resource preparation, virtual positions and DIDL.
+export function recordingOrder(all:Program[], request:ReturnType<typeof browseRequest>) {
+  const {objectId,metadata,sort}=request;
+  const node=parseVirtual(objectId);
+  if (objectId!=='all' && node?.base!=='all' && !(metadata&&objectId.startsWith('item:'))) return all;
+  return orderRows(all,sort,metadata,node?.start??0,!node||node.span===1000);
+}
+
+export function orderRows(all:Program[],sort:string[]|null,metadata=false,start=0,leaf=true) {
+  const rows=all.filter(p=>p.published).map(p=>{
+    const {title,date}=metadataDisplay(p);
+    return {p,title,time:Date.parse(date||'')};
+  });
+  type Row=typeof rows[number];
+  const compare=(terms:string[])=>(a:Row,b:Row)=>{
+    for (const term of terms) {
+      const date=term.slice(1)==='dc:date';
+      if(date && Number.isNaN(a.time)!==Number.isNaN(b.time)) return Number.isNaN(a.time)?1:-1;
+      const delta=date?a.time-b.time:titleOrder.compare(a.title,b.title);
+      if(delta)return term[0]==='+'?delta:-delta;
+    }
+    return a.p.id<b.p.id?-1:a.p.id>b.p.id?1:0;
+  };
+  rows.sort(compare(['-dc:date']));
+  // A virtual folder retains its members even when the user changes order.
+  if(!metadata && sort?.length && leaf){
+    const group=rows.slice(start,start+1000).sort(compare(sort));
+    rows.splice(start,group.length,...group);
+  }
+  return rows.map(r=>r.p).concat(all.filter(p=>!p.published));
+}
+
 export function browseRequest(body: string) {
   const get = (tag: string) => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i').exec(body)?.[1] ?? '';
-  return { objectId: get('ObjectID') || '0', start: Math.max(0, Number(get('StartingIndex')) || 0),
+  const criteria=/<(?:[\w.-]+:)?SortCriteria\b[^>]*?\s*(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?SortCriteria>)/i.exec(body);
+  return { sort:parseSort(criteria?.[1]??''), objectId: get('ObjectID') || '0', start: Math.max(0, Number(get('StartingIndex')) || 0),
     count: Math.max(0, Number(get('RequestedCount')) || 0), metadata: get('BrowseFlag') === 'BrowseMetadata' };
 }
 export function browsePrograms(objectId: string, start: number, count: number, all: Program[], metadata = false) {
@@ -170,13 +215,16 @@ function soapEnvelope(body: string) {
 }
 export function soapResponse(action: string, body: string, baseUrl: string, programs: Program[], profile: Profile, resources: ReadonlyMap<string, MediaResource> = new Map()) {
   if (action === "Browse") {
-    const { objectId, start, count, metadata } = browseRequest(body);
+    const request=browseRequest(body);
+    const {objectId,start,count,metadata}=request;
+    if(!metadata && !request.sort)return sortFault();
+    programs=recordingOrder(programs,request);
     const r = browseDIDL(objectId, start, count, programs, baseUrl, profile, metadata, resources);
     return soapEnvelope(`<u:BrowseResponse xmlns:u="${CD_SERVICE}"><Result>${escapeXml(r.didl)}</Result><NumberReturned>${r.numberReturned}</NumberReturned><TotalMatches>${r.total}</TotalMatches><UpdateID>${systemUpdateId}</UpdateID></u:BrowseResponse>`);
   }
   if (action === "GetSystemUpdateID") return soapEnvelope(`<u:GetSystemUpdateIDResponse xmlns:u="${CD_SERVICE}"><Id>${systemUpdateId}</Id></u:GetSystemUpdateIDResponse>`);
   if (action === "GetSearchCapabilities") return soapEnvelope(`<u:GetSearchCapabilitiesResponse xmlns:u="${CD_SERVICE}"><SearchCaps></SearchCaps></u:GetSearchCapabilitiesResponse>`);
-  if (action === "GetSortCapabilities") return soapEnvelope(`<u:GetSortCapabilitiesResponse xmlns:u="${CD_SERVICE}"><SortCaps>dc:title,dc:date</SortCaps></u:GetSortCapabilitiesResponse>`);
+  if (action === "GetSortCapabilities") return soapEnvelope(`<u:GetSortCapabilitiesResponse xmlns:u="${CD_SERVICE}"><SortCaps>${sortKeys.join(",")}</SortCaps></u:GetSortCapabilitiesResponse>`);
   if (action === "GetProtocolInfo") {
     const source = [...new Set([protocolInfo(profile), ...[...resources.values()].map(r => protocolInfo(r.profile ?? profile))])].join(',');
     return soapEnvelope(`<u:GetProtocolInfoResponse xmlns:u="${CM_SERVICE}"><Source>${escapeXml(source)}</Source><Sink></Sink></u:GetProtocolInfoResponse>`);
