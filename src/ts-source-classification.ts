@@ -4,7 +4,7 @@ import {SectionAssembler} from './psi-scanner.js';
 import {sectionCrc} from './arib-metadata.js';
 export interface TsSourceClassification {
  version:1;kind:'broadcast-ts'|'avchd-candidate'|'unknown-ts';reason:string;
- scope:'bounded-prefix';packetSize?:number;streamTypes?:number[];playbackIssue?:'recording-profile-codecs-unverified';
+ extendedChecked?:boolean;scope:'bounded-prefix';packetSize?:number;streamTypes?:number[];playbackIssue?:'recording-profile-codecs-unverified';
 }
 export const TS_CLASSIFICATION_BYTES=256*1024;
 /** CRC-checked PAT/PMT + matching actual SDT. Absence of SI never proves a camera. */
@@ -67,6 +67,41 @@ export function classifyTsSource(data:Buffer,file:string):TsSourceClassification
  if(cameraLayout&&types.includes(0x1b)&&types.some(t=>[0x81,0x80].includes(t)))return result('avchd-candidate','avchd-layout-and-avc-audio-program',extra);
  return result('unknown-ts','no-positive-broadcast-or-camera-evidence',extra);
 }
-export async function inspectTsSource(file:string,expected?:{size:number;mtimeMs:number}):Promise<TsSourceClassification>{
- const handle=await fs.open(file,'r');try{const before=await handle.stat();if(!before.isFile()||expected&&(before.size!==expected.size||before.mtimeMs!==expected.mtimeMs))throw Error('TS source changed before classification');const b=Buffer.alloc(TS_CLASSIFICATION_BYTES),read=await handle.read(b,0,b.length,0),after=await fs.stat(file);if(after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ino!==before.ino||after.dev!==before.dev)throw Error('TS source changed during classification');return classifyTsSource(b.subarray(0,read.bytesRead),file);}finally{await handle.close();}
+export function needsBroadcastEvidence(c?:TsSourceClassification){
+ return c?.kind==='unknown-ts' && !c.extendedChecked && c.packetSize===188 &&
+  (c.reason==='pat-pmt-crc-or-completeness-unverified' ||
+   (c.reason==='no-positive-broadcast-or-camera-evidence' && c.streamTypes?.includes(2) && c.streamTypes.includes(15)));
+}
+
+export async function inspectTsSource(file:string,expected?:{size:number;mtimeMs:number},extend=false):Promise<TsSourceClassification>{
+ const handle=await fs.open(file,'r');
+ try{
+  const before=await handle.stat();
+  if(!before.isFile()||expected&&(before.size!==expected.size||before.mtimeMs!==expected.mtimeMs))throw Error('TS source changed before classification');
+  let data=Buffer.alloc(0);
+  async function prefix(limit:number){
+   const next=Buffer.alloc(Math.min(before.size,limit));
+   data.copy(next);
+   for(let offset=data.length;offset<next.length;){
+    const {bytesRead}=await handle.read(next,offset,next.length-offset,offset);
+    if(!bytesRead)throw Error('Short TS prefix');
+    offset+=bytesRead;
+   }
+   data=next;
+   return classifyTsSource(data,file);
+  }
+  let result=await prefix(TS_CLASSIFICATION_BYTES);
+  if(extend&&needsBroadcastEvidence(result)){
+   // Only widen a provisional recording decision. Keep PAT/PMT/SDT and CRC checks.
+   for(const limit of [1024*1024,4*1024*1024]){
+    if(data.length>=before.size)break;
+    result=await prefix(limit);
+    if(!needsBroadcastEvidence(result))break;
+   }
+   result.extendedChecked=true;
+  }
+  const after=await fs.stat(file);
+  if(after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ino!==before.ino||after.dev!==before.dev)throw Error('TS source changed during classification');
+  return result;
+ }finally{await handle.close();}
 }
