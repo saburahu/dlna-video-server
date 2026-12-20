@@ -42,4 +42,25 @@ test('cold TS normal GET/HEAD supplies full TimeSeek duration; cached cold URL s
  const durationText='00:00:'+formatNpt(duration).padStart(6,'0');assert.equal(durationText,'00:00:03.003');
  const warm=await browse();assert.ok(warm.includes(`duration="${durationText}"`));assert.ok(warm.includes(`size="${total}"`));
  await stop();await start();assert.ok((await browse()).includes(`duration="${durationText}"`));const restarted=await fetch(base+route,{method:'HEAD'});assert.equal(restarted.headers.get('timeseekrange.dlna.org'),full);assert.equal((await fetch(base+'/api/status').then(r=>r.json())).pcrCache.builds,0);
+ await stop();
+ // Lose several PCRs, then inject one implausible jump outside both endpoint probes.
+ for(let i=5700;i<6600;i+=100)source[i*188+5]=0;
+ source[7000*188+6]^=64;
+ await fs.writeFile(file,source);await start();
+ assert.ok((await browse()).includes('duration="'+durationText+'"'));
+ const disrupted=await fetch(base+route);assert.equal(disrupted.status,200);
+ assert.equal(disrupted.headers.get('timeseekrange.dlna.org'),full);
+ const bytes=Buffer.from(await disrupted.arrayBuffer());assert.equal(bytes.length,total);
+ let packet=0,last=-1;
+ for(let o=0;o<bytes.length;){
+  const n=bytes.readUInt32BE(o+10);
+  for(let j=o+14;j<o+14+n;j+=192){
+   assert.ok(bytes.subarray(j+4,j+192).equals(source.subarray(packet*188,(packet+1)*188)));
+   const stamp=bytes.readUInt32BE(j);if(packet)assert.equal((stamp-last)>>>0,5400);
+   last=stamp;packet++;
+  }
+  o+=14+n;
+ }
+ assert.equal(packet,15013);
+ await assert.rejects(fs.stat(path.join(data,'pcr-cache')),{code:'ENOENT'});
 });

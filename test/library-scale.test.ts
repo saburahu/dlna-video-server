@@ -30,7 +30,7 @@ test('5000件のBrowseは要求ページだけXML化し件数/末尾/メタデ�
   assert.equal(browseDIDL(virtualId('all','media',4000,1000), 998, 0, programs, '', profiles.standard).numberReturned, 1);
 });
 
-test('PCR永続キャッシュ: 並行要求統合/プロセス再起動/更新/破損/録画内保存拒否', async t => {
+test('PCRメモリ索引: 並行要求統合/再起動時の再計算/変更検出/永続化なし', async t => {
   const dir = await fs.mkdtemp(path.join(tmpdir(), 'pt3-library-cache-'));
   const data = path.join(dir, 'data'), media = path.join(dir, 'media'); await fs.mkdir(media);
   const oldData = process.env.PT3_DATA_DIR; process.env.PT3_DATA_DIR = data;
@@ -39,20 +39,18 @@ test('PCR永続キャッシュ: 並行要求統合/プロセス再起動/更新/
   const before = await fs.stat(file), builds = pcrIndexCacheStatus().builds;
   const [a, b] = await Promise.all([buildPcrIndex(file), buildPcrIndex(file)]); assert.ok(a); assert.equal(a, b);
   assert.equal(pcrIndexCacheStatus().builds, builds + 1);
-  assert.equal(pcrIndexCacheStatus().error, null);
   const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e',
     "import {buildPcrIndex,pcrIndexCacheStatus} from './src/pcr-index.ts'; await buildPcrIndex(process.argv[1]); console.log(JSON.stringify(pcrIndexCacheStatus()));", file],
     { cwd: process.cwd(), env: { ...process.env, PT3_DATA_DIR: data } });
-  const restarted = JSON.parse(stdout); assert.equal(restarted.diskHits, 1, stdout); assert.equal(restarted.builds, 0);
+  const restarted=JSON.parse(stdout); assert.equal(restarted.builds,1);
   await fs.writeFile(file, syntheticTs(3000, 6000)); clearPcrIndexCache();
   const changed = await buildPcrIndex(file); assert.ok(changed); assert.equal(changed.packetCount, 3000); assert.notEqual(changed.averageBitrate, a.averageBitrate);
-  const cacheDir = path.join(data, 'pcr-cache'), names = await fs.readdir(cacheDir); assert.equal(names.length, 1);
-  await fs.writeFile(path.join(cacheDir, names[0]), '{broken'); clearPcrIndexCache();
+  await assert.rejects(fs.stat(path.join(data,'pcr-cache')), {code:'ENOENT'});clearPcrIndexCache();
   assert.deepEqual(await buildPcrIndex(file), changed);
   assert.equal(pcrIndexCacheStatus().builds, builds + 3);
   const after = await fs.stat(file); assert.equal(after.size, 3000 * 188); assert.notEqual(after.size, before.size);
   process.env.PT3_DATA_DIR = media; clearPcrIndexCache();
-  assert.deepEqual(await buildPcrIndex(file), changed); assert.ok(pcrIndexCacheStatus().error?.includes('録画フォルダー'));
+  assert.deepEqual(await buildPcrIndex(file), changed);
   assert.deepEqual((await fs.readdir(media)).sort(), ['fixture.ts']);
 });
 

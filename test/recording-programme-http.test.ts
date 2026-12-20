@@ -1,4 +1,3 @@
-import {buildPcrIndex} from '../src/pcr-index.js';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,11 +33,7 @@ test('OFF -> default ON programme publication, old aliases, source bytes, seeks,
     } }; child!.stdout!.on('data', read); child!.stderr!.on('data', read); child!.once('error', reject); child!.once('exit', code => { if (code)
         reject(Error(text)); }); }); };
     const browse = async (id: string, metadata = false) => { const r = await fetch(base + '/upnp/control/content-directory', { method: 'POST', headers: { SOAPAction: '"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"' }, body: `<ObjectID>${id}</ObjectID><BrowseFlag>${metadata ? 'BrowseMetadata' : 'BrowseDirectChildren'}</BrowseFlag><Filter>*</Filter><StartingIndex>0</StartingIndex><RequestedCount>200</RequestedCount>` }); assert.equal(r.status, 200); return (await r.text()).replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&'); };
-    // Pre-existing full cache from an earlier install. The rc.6 server
-    // must still honor its verified programme scope without rebuilding it.
-    const prior=process.env.PT3_DATA_DIR;
-    try{process.env.PT3_DATA_DIR=data;assert.ok(await buildPcrIndex(source));}
-    finally{if(prior===undefined)delete process.env.PT3_DATA_DIR;else process.env.PT3_DATA_DIR=prior;}
+    // Programme boundaries must be available without any previous PCR files.
     await start(false);
     let p: any;
     for (let i = 0; i < 900; i++) {

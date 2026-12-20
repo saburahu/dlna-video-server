@@ -2,27 +2,26 @@ import { createReadStream, promises as fs } from "node:fs";
 import { inspectTs, PCR_WRAP, PcrIndex, PcrIndexPoint, readPcr } from "./core.js";
 import path from 'node:path';
 import {sourcePathKey} from './library-discovery.js';
-import { readPcrCache, writePcrCache, pcrCacheStatus,readPcrSummary,pcrSummary,type PcrCacheSummary } from './pcr-cache.js';
+import {packetTime} from './time-seek.js';
+let builds=0;
+export type PcrCacheSummary=Pick<PcrIndex,'packetCount'|'averageBitrate'|'discontinuities'|'invalidIntervals'> & {seekDuration?:number};
+export function pcrSummary(index:PcrIndex):PcrCacheSummary{
+ return {packetCount:index.packetCount,averageBitrate:index.averageBitrate,discontinuities:index.discontinuities,invalidIntervals:index.invalidIntervals,
+  ...(!index.discontinuities&&!index.invalidIntervals?{seekDuration:packetTime(index,index.packetCount)}:{})};
+}
 import {pcrWork,PcrDeferred,type PcrWorkControl} from './pcr-work.js';
 
 const cache = new Map<string, { key: string; value: Promise<PcrIndex | null> }>();
 const weights = new Map<string, number>();
 const MAX_MEMORY_BYTES = 64 * 1024 * 1024;
 let memoryBytes = 0;
-export function pcrIndexCacheStatus() { return { ...pcrCacheStatus(), memoryEntries: weights.size, estimatedMemoryBytes: memoryBytes, maxMemoryBytes: MAX_MEMORY_BYTES }; }
+export function pcrIndexCacheStatus() { return { builds, memoryEntries: weights.size, estimatedMemoryBytes: memoryBytes, maxMemoryBytes: MAX_MEMORY_BYTES }; }
 const MAX_REASONABLE_GAP_SECONDS = 10;
 /** No queue joins, builds or full cache reads on a ContentDirectory request. */
 export async function cachedPcrSummary(filePath:string,observed?:{size:number;mtimeMs:number}):Promise<PcrCacheSummary|undefined>{
  filePath=path.resolve(filePath);const stat=observed??await fs.stat(filePath),key=`${stat.size}:${stat.mtimeMs}`,entry=cache.get(sourcePathKey(filePath));
  if(entry?.key===key&&weights.has(sourcePathKey(filePath))){const index=await entry.value;return index?pcrSummary(index):undefined;}
- return readPcrSummary(filePath,key);
-}
-
-/** Resolved memory/disk index only: never start or join a source scan. */
-export async function cachedPcrIndex(filePath:string,key:string):Promise<PcrIndex|null|undefined>{
- const id=sourcePathKey(path.resolve(filePath)),entry=cache.get(id);
- if(entry?.key===key&&weights.has(id))return entry.value;
- return (await readPcrCache(filePath,key))?.index;
+ return undefined;
 }
 
 function hasDiscontinuity(packet: Buffer): boolean {
@@ -52,16 +51,11 @@ export async function buildPcrIndex(filePath: string,options:{background?:boolea
   }
   if (weights.has(identity)) { memoryBytes -= weights.get(identity)!; weights.delete(identity); }
   const value = pcrWork.run({source:filePath,key,...options},async control => {
-    control.check();const saved = await readPcrCache(filePath, key,control.signal);control.check();
-    if (saved) {
-      const after = await fs.stat(filePath);
-      if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) throw new Error('録画が解析待機中に変更されました。再試行してください');
-      return saved.index;
-    }
+    control.check(); builds++;
     const index = await build(filePath, stat.size,control);
     const after = await fs.stat(filePath);
     if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) throw new Error('録画が解析中に変更されました。再試行してください');
-    control.check();await writePcrCache(filePath, key, index);
+    control.check();
     return index;
   });
   cache.set(identity, { key, value });
@@ -169,8 +163,4 @@ async function build(filePath: string, fileSize: number,control:PcrWorkControl):
 export function clearPcrIndexCache() {
   cache.clear();
   weights.clear(); memoryBytes = 0;
-}
-
-export function forgetPcrIndex(filePath:string){
- const key=sourcePathKey(filePath);cache.delete(key);memoryBytes-=weights.get(key)??0;weights.delete(key);
 }

@@ -23,7 +23,7 @@ import {RecordingMetadataCache} from './recording-metadata.js';
 import { Tts192Transform } from "./tts.js";
 import { contentPacketLayout, ContentPacketTransform } from "./content-packet.js";
 import { formatNpt, packetTime, timeSeekProfile, timeSeekSlice } from "./time-seek.js";
-import { buildPcrIndex, pcrIndexCacheStatus,cachedPcrSummary,cachedPcrIndex } from "./pcr-index.js";
+import { buildPcrIndex, pcrIndexCacheStatus,cachedPcrSummary } from "./pcr-index.js";
 import { BitratePacingTransform, PcrPacingTransform } from "./pacing.js";
 import { REGZA_BUFFERED_PROFILE, REGZA_PCR_LEAD_MS } from './playback-policy.js';
 import { orderRows, recordingOrder, sortFault, deviceXml, scpd, soapResponse, SsdpServer, MediaResource, browseRequest, browsePrograms, browseDIDL } from "./upnp.js";
@@ -58,8 +58,19 @@ let activeMediaReads=0;
 const playbackShadow = createShadowStore(shadowDirectory(), () => settings.folders);
 const experimentalCatalog = createExperimentalCatalog(experimentalCatalogDirectory(), (message, detail) => log('EXPERIMENTAL_CATALOG', message, detail), () => settings.folders,{},inventory=>scanFolders(log,inventory),{busy:()=>activeMediaReads>0,recordingState:()=>programs.map(p=>({file:p.filePath,size:p.size,mtimeMs:Date.parse(p.modified)}))});
 const recordingMetadataCache=new RecordingMetadataCache();
-const programmeProjection:ReturnType<typeof createProgrammeProjection>=createProgrammeProjection(programmeEnabled(),{programs:()=>programs,metadata:source=>recordingMetadataCache.lookup(source),index:cachedPcrIndex,requestWarm:async(source:string):Promise<void>=>{await pcrBackground.recheckMetadata([source]);}});
-const pcrBackground=createPcrBackground(path.resolve(process.env.PT3_DATA_DIR||'data'),()=>settings.folders,(event,detail)=>{log('PCR_BACKGROUND',event,detail);if(event==='PCR_BACKGROUND_COMPLETE'||event==='PCR_CACHE_CLEANED')programmeProjection.invalidate((detail as {source?:string}).source);},{
+const programmeProjection:ReturnType<typeof createProgrammeProjection>=createProgrammeProjection(programmeEnabled(),{programs:()=>programs,metadata:source=>recordingMetadataCache.lookup(source),
+ // Read event boundaries only for verified metadata. GET checks the exact range independently.
+ index:async(source,key)=>{
+  const st=await fs.stat(source);
+  if(key!==st.size+':'+st.mtimeMs)return;
+  return recordingClock(source,st.size);
+ },
+ refineBounds:async(source,index,plan)=>{
+  if(index.packetCount*188>smallRecording)
+   await refine(source,index,plan.blockBytes,'npt='+plan.origin+'-'+(plan.origin+plan.metadata.durationSeconds!),()=>false);
+ },
+requestWarm:async(source:string):Promise<void>=>{await pcrBackground.recheckMetadata([source]);}});
+const pcrBackground=createPcrBackground(path.resolve(process.env.PT3_DATA_DIR||'data'),()=>settings.folders,(event,detail)=>{log('PCR_BACKGROUND',event,detail);},{
  busy:()=>experimentalCatalog.jitStatus().some(s=>s.active||s.executors),
  async preview(source,rate){
   const warm=async()=>{
@@ -75,7 +86,7 @@ const pcrBackground=createPcrBackground(path.resolve(process.env.PT3_DATA_DIR||'
    // only missing bounds in the existing, playback-preemptible preview job.
    if(settings.profile===REGZA_BUFFERED_PROFILE){
     const st=await fs.stat(source),key=st.size+':'+st.mtimeMs;
-    if(!pcrBackground.endpoint(source,key)&&!(await cachedPcrSummary(source,st))?.seekDuration){
+    if(!pcrBackground.endpoint(source,key)){
      await pcrWork.run({source,key:'listing-clock:'+key,background:true,yieldToMedia:true,bytesPerSecond:rate},async control=>{
       if(!pcrBackground.endpoint(source,key))await listingClock(source,st,control);
      });
@@ -200,8 +211,8 @@ async function contentPacketResources(ids: string[], profileName = settings.prof
       size=contentPacketLayout(mediaSize(st.size,profile),index.averageBitrate*192/188).servedBytes;
       if(profileName===REGZA_BUFFERED_PROFILE||(settings.timeSeekProgramIds??[]).includes(id))durationSeconds=packetTime(index,index.packetCount);
     }else{
-      const summary=await cachedPcrSummary(p.filePath,st);
-      if(profileName===REGZA_BUFFERED_PROFILE&&(!summary?.seekDuration||summary.discontinuities||summary.invalidIntervals)){
+      const summary=profileName===REGZA_BUFFERED_PROFILE?undefined:await cachedPcrSummary(p.filePath,st);
+      if(profileName===REGZA_BUFFERED_PROFILE){
         const hint=pcrBackground.endpoint(p.filePath,st.size+':'+st.mtimeMs);
         durationSeconds=hint?.duration??previewFor(p)?.duration;
         if(hint)size=contentPacketLayout(mediaSize(st.size,profile),hint.bitrate*192/188).servedBytes;
@@ -213,10 +224,10 @@ async function contentPacketResources(ids: string[], profileName = settings.prof
           }
         }catch{ /* Keep the recording visible. Never invent a seek duration. */ }
       }
-      if(summary && !(profileName===REGZA_BUFFERED_PROFILE&&(summary.discontinuities||summary.invalidIntervals))){
-        if(summary.packetCount!==Math.floor(st.size/188)||((profileName===REGZA_BUFFERED_PROFILE||(settings.timeSeekProgramIds??[]).includes(id))&&(summary.discontinuities||summary.invalidIntervals)))throw new Error('Content Packet公開対象の連続188バイトTS条件外');
+      else if(summary){
+        if(summary.packetCount!==Math.floor(st.size/188)||(((settings.timeSeekProgramIds??[]).includes(id))&&(summary.discontinuities||summary.invalidIntervals)))throw new Error('Content Packet公開対象の連続188バイトTS条件外');
         size=contentPacketLayout(mediaSize(st.size,profile),summary.averageBitrate*192/188).servedBytes;
-        if(profileName===REGZA_BUFFERED_PROFILE||(settings.timeSeekProgramIds??[]).includes(id))durationSeconds=summary.seekDuration;
+        if((settings.timeSeekProgramIds??[]).includes(id))durationSeconds=summary.seekDuration;
       }
     }
     const integrated = profileName === REGZA_BUFFERED_PROFILE;
@@ -257,8 +268,7 @@ async function serveMedia(req: IncomingMessage, res: ServerResponse, id: string,
     const indexStarted = Date.now();
     try {
       if(profile.name===REGZA_BUFFERED_PROFILE && convertTo192 && !programmeRevision && ts.syncOffset===0){
-        const saved=st.size<=smallRecording?await buildPcrIndex(p.filePath):
-          await cachedPcrIndex(p.filePath,st.size+':'+st.mtimeMs);
+        const saved=st.size<=smallRecording?await buildPcrIndex(p.filePath):undefined;
         if(saved&&!saved.discontinuities&&!saved.invalidIntervals)pcrIndex=saved;
         else {
           pcrIndex=await recordingClock(p.filePath,st.size,ts.pcrPid)

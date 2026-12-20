@@ -11,7 +11,7 @@ import {scanRecordingEit} from '../src/eit-scanner.js';
 import {RecordingMetadataCache,summarizeEit,metadataDisplay,validMetadata} from '../src/recording-metadata.js';
 import {browseDIDL} from '../src/upnp.js';import {profiles} from '../src/core.js';
 import {createPcrWork,pcrWork,PcrDeferred} from '../src/pcr-work.js';
-import {createPcrBackground} from './legacy-pcr-fixture.js';
+import {createPcrBackground} from '../src/pcr-background.js';
 import {clearPcrIndexCache,buildPcrIndex} from '../src/pcr-index.js';
 
 import {base,sdt,fixture} from './broadcast-fixture.js';
@@ -77,8 +77,8 @@ test('automatic metadata stage uses stable startup inventory, serial bounded wor
  const inv={roots:[media],entries:[{file:source,stat:await fs.stat(source)}],failedPaths:[]};
  await worker.configure({settleMs:1000,idleGraceMs:0,readBytesPerSecond:64*1024**2});worker.accept(inv);await worker.runOnce();assert.equal(calls,0);
  now+=1001;await worker.configure({paused:true});await worker.runOnce();assert.equal(calls,0);await worker.configure({paused:false});await worker.runOnce();
- for(let n=0;n<200&&!worker.status().metadataSuccess;n++)await sleep(10);assert.equal(worker.status().success,1);assert.equal((await cache.lookup(source)).state,'confirmed');await worker.stop();
- clearPcrIndexCache();worker=make();worker.accept(inv);await worker.runOnce();for(let n=0;n<200&&!worker.status().metadataSuccess;n++)await sleep(10);assert.equal(worker.status().success,1);assert.equal(calls,2);assert.equal((await cache.lookup(source)).state,'confirmed');assert.equal(pcrWork.status().active,null);await worker.stop();
+ for(let n=0;n<200&&!worker.status().metadataSuccess;n++)await sleep(10);assert.equal((await cache.lookup(source)).state,'confirmed');await worker.stop();
+ clearPcrIndexCache();worker=make();worker.accept(inv);await worker.runOnce();for(let n=0;n<200&&!worker.status().metadataSuccess;n++)await sleep(10);assert.equal(calls,2);assert.equal((await cache.lookup(source)).state,'confirmed');assert.equal(pcrWork.status().active,null);await worker.stop();
 });
 test('five thousand inventory entries do not spawn five thousand metadata scans',async t=>{
  const {source,data,media}=await setup(t),old=process.env.PT3_DATA_DIR;process.env.PT3_DATA_DIR=data;clearPcrIndexCache();let now=Date.now()+1000,calls=0;
@@ -87,12 +87,12 @@ test('five thousand inventory entries do not spawn five thousand metadata scans'
  await worker.configure({settleMs:100,idleGraceMs:0,readBytesPerSecond:64*1024**2});const stat=await fs.stat(source);
  worker.accept({roots:[media],entries:[{file:path.join(media,'a-deleted.ts'),stat},{file:source,stat},...Array.from({length:4998},(_,i)=>({file:path.join(media,`z-${i}.ts`),stat}))],failedPaths:[]});
  await worker.runOnce();assert.equal(calls,0);now+=101;await worker.runOnce();assert.equal(calls,0,'a disappeared file does not create a metadata scan');await worker.runOnce();for(let i=0;i<200&&!worker.status().metadataSuccess;i++)await sleep(10);
- assert.equal(calls,1);assert.equal(worker.status().success,1);assert.equal(worker.status().work.queued,0);await worker.stop();
+ assert.equal(calls,1);assert.equal(worker.status().work.queued,0);await worker.stop();
 });
 test('automatic metadata failure backs off and recovers without a new directory scan',async t=>{
  const {source,data,media}=await setup(t),old=process.env.PT3_DATA_DIR;process.env.PT3_DATA_DIR=data;clearPcrIndexCache();let now=Date.now()+1000,calls=0;
  const worker=createPcrBackground(data,()=>[media],()=>{},{now:()=>now,free:async()=>20*1024**3,async metadata(){if(++calls===1)throw Error('transient read failure');}});
  t.after(async()=>{await worker.stop();clearPcrIndexCache();if(old===undefined)delete process.env.PT3_DATA_DIR;else process.env.PT3_DATA_DIR=old;});
  await worker.configure({settleMs:0,idleGraceMs:0,readBytesPerSecond:64*1024**2});worker.accept({roots:[media],entries:[{file:source,stat:await fs.stat(source)}],failedPaths:[]});await worker.runOnce();for(let i=0;i<200&&!worker.status().metadataFailed;i++)await sleep(10);
- assert.equal(worker.status().metadataFailed,1);assert.equal(worker.status().success,1);await worker.runOnce();assert.equal(calls,1);now+=60001;await worker.runOnce();for(let i=0;i<200&&!worker.status().metadataSuccess;i++)await sleep(10);assert.equal(calls,2);assert.equal(worker.status().success,1);assert.equal(worker.status().metadataSuccess,1);await worker.stop();
+ assert.equal(worker.status().metadataFailed,1);await worker.runOnce();assert.equal(calls,1);now+=60001;await worker.runOnce();for(let i=0;i<200&&!worker.status().metadataSuccess;i++)await sleep(10);assert.equal(calls,2);assert.equal(worker.status().metadataSuccess,1);await worker.stop();
 });

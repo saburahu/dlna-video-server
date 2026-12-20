@@ -29,13 +29,13 @@ async function refreshPcr(fill=false){
  pcrState=await api('/api/pcr-cache');const p=pcrState,c=Object.fromEntries(p.counts.map(x=>[x.state,x.count]));const total=p.listing?.total??0,done=p.listing?.checked??0;
  $('#pcrSummary').textContent='録画一覧の軽量解析 '+done+' / '+total+' 件（確認済み・失敗を含む） ／ 残り '+(total-done)+' 件。全編索引の自動生成は行いません。';
  $('#pcrProgress').value=total?done/total*100:0;
- $('#pcrDetails').textContent='状態: '+p.reason+' ／ 清掃保留: '+(p.cleanupHold||'なし')+'\n現在: '+(p.work.active?.source||'なし')+'\nキャッシュ: '+size(p.usage?.bytes||0)+' / '+(p.policy.maxDiskBytes===null?'無制限':size(p.policy.maxDiskBytes))+' ／ '+(p.usage?.files||0)+'ファイル\nディスク空き: '+(p.freeBytes===null?'未測定':size(p.freeBytes))+'\n一覧確認完了: '+p.metadataSuccess+' ／ 失敗: '+p.metadataFailed+' ／ 中断・保留: '+p.metadataDeferred+'\n清掃候補: '+(c.missing||0)+' ／ 清掃済み: '+p.cleaned+' ／ 除外ルート: '+(c.detached||0)+'\n'+(p.lastError||'')+'\n保存先の保留: '+JSON.stringify(p.rootHolds)+'\n直近の保留・失敗: '+JSON.stringify(p.recentErrors);
+ $('#pcrDetails').textContent='状態: '+p.reason+'\n現在: '+(p.work.active?.source||'なし')+'\nディスク空き: '+(p.freeBytes===null?'未測定':size(p.freeBytes))+'\n一覧確認完了: '+p.metadataSuccess+' ／ 失敗: '+p.metadataFailed+' ／ 中断・保留: '+p.metadataDeferred+'\n除外ルート: '+(c.detached||0)+'\n'+(p.lastError||'')+'\n保存先の保留: '+JSON.stringify(p.rootHolds)+'\n直近の保留・失敗: '+JSON.stringify(p.recentErrors);
  $('#pcrPause').textContent=p.policy.paused?'再開':'一時停止';
- if(fill){const f=$('#pcrForm');f.enabled.checked=p.policy.enabled;f.rate.value=p.policy.readBytesPerSecond/1048576;f.free.value=p.policy.minFreeBytes/1073741824;f.capacity.value=p.policy.maxDiskBytes===null?'':p.policy.maxDiskBytes/1073741824;}
+ if(fill){const f=$('#pcrForm');f.enabled.checked=p.policy.enabled;f.rate.value=p.policy.readBytesPerSecond/1048576;f.free.value=p.policy.minFreeBytes/1073741824;}
 }
 $('#pcrRefresh').onclick=()=>refreshPcr(true).catch(e=>toast(e.message));
 $('#pcrPause').onclick=async()=>{try{await api('/api/pcr-cache',{method:'POST',body:JSON.stringify({paused:!pcrState.policy.paused})});await refreshPcr();}catch(e){toast(e.message)}};
-$('#pcrForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget;await api('/api/pcr-cache',{method:'POST',body:JSON.stringify({enabled:f.enabled.checked,readBytesPerSecond:Math.round(Number(f.rate.value)*1048576),minFreeBytes:Math.round(Number(f.free.value)*1073741824),maxDiskBytes:f.capacity.value===''?null:Math.round(Number(f.capacity.value)*1073741824)})});await refreshPcr(true);toast('PCR設定を保存しました');}catch(e){toast(e.message)}};
+$('#pcrForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget;await api('/api/pcr-cache',{method:'POST',body:JSON.stringify({enabled:f.enabled.checked,readBytesPerSecond:Math.round(Number(f.rate.value)*1048576),minFreeBytes:Math.round(Number(f.free.value)*1073741824)})});await refreshPcr(true);toast('録画一覧の解析設定を保存しました');}catch(e){toast(e.message)}};
 refreshPcr(true).catch(()=>{});setInterval(()=>{if($('#pcr').classList.contains('active'))refreshPcr().catch(e=>toast(e.message));},5000);
 
 

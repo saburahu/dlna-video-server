@@ -54,7 +54,7 @@ async function fixture(t){
  const app=path.join(base,'test app'),data=path.join(base,'isolated state');
  await fs.mkdir(path.join(app,'app','src'),{recursive:true});
  await fs.mkdir(data);
- for(const file of ['launch.mjs','control.mjs','portable-lock.mjs','firewall.mjs']){
+ for(const file of ['launch.mjs','control.mjs','retire-pcr.mjs','portable-lock.mjs','firewall.mjs']){
   await fs.copyFile(new URL(file,import.meta.url),path.join(app,file));
  }
  await fs.writeFile(path.join(app,'external-ffmpeg.mjs'),'export const externalFFmpeg=()=>({directory:"",ffmpeg:"",ffprobe:""});');

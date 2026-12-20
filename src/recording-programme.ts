@@ -83,7 +83,7 @@ export function programmePlan(p: Program, index: PcrIndex, profile: Profile, st:
     if (last <= first)
         return;
     const blockBytes = contentPacketLayout(index.packetCount * 192, index.averageBitrate * 192 / 188).blockBytes, payload = (last - first) * 192, duration = packetTime(index, last) - origin;
-    const eventKey = hash([m.originalNetworkId, m.transportStreamId, m.serviceId, m.eventId, m.startTime]), revision = hash([1, eventKey, p.id, st.size, st.mtimeMs, origin, first, last, blockBytes, index.pid, hash(index.points), profile]);
+    const eventKey = hash([m.originalNetworkId, m.transportStreamId, m.serviceId, m.eventId, m.startTime]), revision = hash([1, eventKey, p.id, st.size, st.mtimeMs, origin, first, last, blockBytes, index.pid, duration, profile]);
     return { metadata: m, id: `programme:${p.id}:${eventKey}`, revision, sourceId: p.id, origin, first, last, duration, size: payload + Math.ceil(payload / blockBytes) * 14, blockBytes, date: new Date(Date.parse(m.startTime) + 9 * 3600000).toISOString().replace('Z', '+09:00'), ...identity };
 }
 export function programmeSlice(index: PcrIndex, p: Programme, header?: string) {
@@ -100,6 +100,7 @@ export function createProgrammeProjection(enabled: boolean, deps: {
     programs: () => Program[];
     metadata: (file: string) => Promise<Program['metadata']>;
     index: (file: string, key: string) => Promise<PcrIndex | null | undefined>;
+    refineBounds?: (file:string,index:PcrIndex,plan:Programme)=>Promise<void>;
     requestWarm?: (file: string) => Promise<void>;
 }) {
     // A fresh boot epoch prevents a restarted development projection from reusing
@@ -129,7 +130,13 @@ export function createProgrammeProjection(enabled: boolean, deps: {
             remember(p, x.key, undefined);
             return;
         }
-        const index = await deps.index(p.filePath, `${x.st.size}:${x.st.mtimeMs}`), plan = index ? programmePlan({ ...p, metadata: x.metadata }, index, profile, x.st) : undefined;
+        const index = await deps.index(p.filePath, `${x.st.size}:${x.st.mtimeMs}`);
+        let plan = index ? programmePlan({ ...p, metadata: x.metadata }, index, profile, x.st) : undefined;
+        if(index && plan && deps.refineBounds){
+            await deps.refineBounds(p.filePath,index,plan);
+            if((await input(p,profile)).key!==x.key)return;
+            plan=programmePlan({...p,metadata:x.metadata},index,profile,x.st);
+        }
         remember(p, x.key, plan);
         return plan;
     }

@@ -18,16 +18,16 @@ test('PCR management HTTP observes bounded preview without indexing, pauses/resu
  const start=async()=>{child=spawn(process.execPath,['--import','tsx','src/server.ts'],{env:{...process.env,PT3_DATA_DIR:data,PT3_LOG_DIR:path.join(dir,'logs'),PT3_DISABLE_SSDP:'1'},stdio:['ignore','pipe','pipe']});base=await new Promise<string>((resolve,reject)=>{let out='';const timer=setTimeout(()=>reject(Error(out)),15000);const read=(b:Buffer)=>{out+=b;const m=/localhost:(\d+)/.exec(out);if(m&&out.includes('スキャン完了')){clearTimeout(timer);resolve('http://127.0.0.1:'+m[1]);}};child!.stdout!.on('data',read);child!.stderr!.on('data',read);child!.once('error',reject);});};
  const get=()=>fetch(base+'/api/pcr-cache').then(r=>r.json());
  const post=(patch:unknown)=>fetch(base+'/api/pcr-cache',{method:'POST',headers:{'X-PT3-Management':'1','content-type':'application/json'},body:JSON.stringify(patch)});
- await start();const initial=await get();assert.equal(initial.policy.maxDiskBytes,null);
+ await start();const initial=await get();assert.equal(initial.policy.maxDiskBytes,undefined);
  assert.equal((await post({readBytesPerSecond:-1})).status,400);
  assert.equal((await post({settleMs:0,idleGraceMs:0,minFreeBytes:0,readBytesPerSecond:64*1024**2})).status,200);
  assert.equal((await fetch(base+'/api/scan',{method:'POST',headers:{'X-PT3-Management':'1'}})).status,200);
  let s=await get();for(let i=0;i<100&&!s.listing?.checked;i++){await sleep(50);s=await get();}
- assert.equal(s.listing.checked,1);assert.equal(s.metadataSuccess,1);assert.equal(s.usage.files,0);assert.equal(s.work.active,null);
- for(let i=0;i<10;i++)assert.equal((await get()).success,0);
+ assert.equal(s.listing.checked,1);assert.equal(s.metadataSuccess,1);assert.equal(s.usage,undefined);assert.equal(s.work.active,null);
+ for(let i=0;i<10;i++)assert.equal((await get()).listing.checked,1);
  const ui=await fetch(base+'/').then(r=>r.text());assert.match(ui,/id="pcrForm"/);
  assert.equal((await post({paused:true})).status,200);await stop();await start();
- assert.equal((await get()).policy.paused,true);assert.equal((await get()).usage.files,0);
+ assert.equal((await get()).policy.paused,true);assert.equal((await get()).usage,undefined);
  assert.equal((await post({paused:false})).status,200);
  const p=(await fetch(base+'/api/programs').then(r=>r.json()))[0];const r=await fetch(base+'/media/'+p.id,{headers:{'TimeSeekRange.dlna.org':'npt=0-0.1'}});assert.equal(r.status,200);assert.ok((await r.arrayBuffer()).byteLength>0);
  assert.equal((await fetch(base+'/api/status').then(r=>r.json())).pcrCache.builds,0,'restart and Seek do not generate a full index');

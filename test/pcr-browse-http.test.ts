@@ -50,6 +50,6 @@ test('1500 TS folder HTTP paging and repeated automatic scans create zero indexe
  const warm=await browse(virtualId(folder,'media',0,1000),0,5,'+dc:title');assert.ok(/<res\b[^>]*>/.exec(warm.didl)![0].includes('size='));
  await fs.writeFile(path.join(media,'0000.ts'),syntheticTs(2000,5000));
  const stale=await browse(virtualId(folder,'media',0,1000),0,5,'+dc:title');assert.match(stale.didl,/<res\b[^>]*duration="00:00:00.400"/);assert.equal((await status()).pcrCache.builds,1);
- const updated=await fetch(url,{headers:{'TimeSeekRange.dlna.org':'npt=0-0.1'}});assert.equal(updated.status,200);await updated.arrayBuffer();assert.equal((await status()).pcrCache.builds,2);assert.equal((await fs.readdir(path.join(data,'pcr-cache'))).length,1);
+ const updated=await fetch(url,{headers:{'TimeSeekRange.dlna.org':'npt=0-0.1'}});assert.equal(updated.status,200);await updated.arrayBuffer();assert.equal((await status()).pcrCache.builds,2);await assert.rejects(fs.stat(path.join(data,'pcr-cache')),{code:'ENOENT'});
  console.log('PCR_FOLDER_1500',JSON.stringify({firstMs:times[0],middleMs:times[7],lastMs:times.at(-1),maxMs:Math.max(...times),pages:times.length,browseBuilds:0,automaticScans:(await worker()).scans,rss:process.memoryUsage().rss}));
 });

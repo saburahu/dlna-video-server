@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {promises as fs} from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {RecordingMetadataCache,type EitScan} from '../src/recording-metadata.js';import {PcrDeferred} from '../src/pcr-work.js';
-import {createPcrBackground} from './legacy-pcr-fixture.js';
+import {createPcrBackground} from '../src/pcr-background.js';
 
 async function setup(t:any){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'pt3-cache-replace-lock-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));

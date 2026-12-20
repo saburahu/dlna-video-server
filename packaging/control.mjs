@@ -1,3 +1,4 @@
+import {retirePcrFiles} from './retire-pcr.mjs';
 import {assertPortableOffline,inspectPortableOwner,pidPresent,readPortableState,samePortablePath,withPortableGuard} from './portable-lock.mjs';
 import {hdrWorkerPath,inspectHdrWorker} from './hdr-worker.mjs';
 import fs from 'node:fs/promises';
@@ -87,6 +88,7 @@ async function main(){
   for(const name of ['jit.json','library.json','automatic.json']){const target=path.join(data,'experimental-catalog',name);if(!await exists(target))await write(target,await json(path.join(root,'defaults',name)));}
   if(scanSeconds!==undefined){const file=path.join(data,'experimental-catalog','automatic.json');await write(file,{...await json(file),scanIntervalMs:Number(scanSeconds)*1000});}
   await write(path.join(root,'launcher.json'),{...config,data,disableSsdp:args.includes('--no-ssdp')});
+  if(old){const retired=await retirePcrFiles(data,folders);console.log('Retired PCR indexes:',retired);}
   console.log('Setup complete. Start, then open http://localhost:'+port);
  }
  else if(cmd==='start'){

@@ -61,12 +61,11 @@ try{
  assert.equal((await fetch(base+'/api/status').then(r=>r.json())).pcrCache.builds,0,'Initial indexing and Browse must not build PCR indexes');
  const resource=all.replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&').replaceAll('&quot;','"').match(/<res\b[^>]*>([^<]+)<\/res>/);assert.ok(resource);
  const response=await fetch(resource[1],{headers:{'TimeSeekRange.dlna.org':'npt=1-2'}});assert.equal(response.status,200);assert.ok((await response.arrayBuffer()).byteLength>0);results.checks.push('Ordinary TS TimeSeek body, no JIT admission required');
- const pcr=await fetch(base+'/api/pcr-cache').then(r=>r.json());assert.equal(pcr.policy.maxDiskBytes,null);assert.equal(pcr.policy.readBytesPerSecond,32*1024**2);assert.ok(pcr.usage.bytes>0);
+ const pcr=await fetch(base+'/api/pcr-cache').then(r=>r.json());assert.equal(pcr.policy.maxDiskBytes,undefined);assert.equal(pcr.policy.readBytesPerSecond,32*1024**2);assert.equal(pcr.usage,undefined);
  assert.equal((await fetch(base+'/api/pcr-cache',{method:'POST',headers:{'content-type':'application/json','X-PT3-Management':'1'},body:JSON.stringify({paused:true})})).status,200);
- assert.match(await fetch(base+'/').then(r=>r.text()),/id="pcrForm"/);results.checks.push('PCR unlimited retention, 32MiB/s idle budget, management progress and pause API');
- const cacheAudit=JSON.parse((await run(node,[path.join(app,'audit-pcr-cache.mjs'),'--data',data])).stdout);
- assert.equal(cacheAudit.files,1);assert.equal(cacheAudit.temporary,0);assert.equal(cacheAudit.entries[0].sourceState,'matching');
- results.checks.push('Browse builds zero PCR indexes; first playback creates one; packaged read-only audit maps its original TS');
+ assert.match(await fetch(base+'/').then(r=>r.text()),/id="pcrForm"/);results.checks.push('Bounded listing, 32MiB/s idle budget, management progress and pause API');
+ await assert.rejects(fs.stat(path.join(data,'pcr-cache')),{code:'ENOENT'});
+ results.checks.push('Browse and TimeSeek without full PCR files');
  // Original-file candidates must work without UDN/Sink or a REGZA JIT lease.
  const vlcBrowse=await fetch(base+'/upnp/control/content-directory',{method:'POST',headers:{SOAPAction:'"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"','Content-Type':'text/xml','User-Agent':'Darwin UPnP/1.0 Portable SDK for UPnP devices/1.14.20'},body:soap('all')}).then(r=>r.text());
  const vlcDidl=vlcBrowse.replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&').replaceAll('&quot;','"');
