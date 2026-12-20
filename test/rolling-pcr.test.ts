@@ -29,6 +29,9 @@ test('listing probe precedes full work and never certifies a partial EIT timelin
  assert.ok(info);assert.equal(info.complete,false);
  assert.equal(info.readBytes,4*1024**2);
  assert.ok(Math.abs(info.durationSeconds!-8)<0.00001);
+ worker.accept({roots:[media],entries:[{file,stat:await fs.stat(file)}],failedPaths:[]});
+ for(let n=0;n<4;n++)await worker.runOnce();
+ assert.equal(worker.status().reason,'listing-complete');
  assert.equal(pcrIndexCacheStatus().builds,builds);
 });
 

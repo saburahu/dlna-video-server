@@ -1,5 +1,5 @@
 import {open, type FileHandle} from 'node:fs/promises';
-import {PCR_WRAP,readPcr,type PcrIndex,type PcrIndexPoint} from './core.js';
+import {inspectTs,PCR_WRAP,readPcr,type PcrIndex,type PcrIndexPoint} from './core.js';
 import {packetAt,timeSeekSlice} from './time-seek.js';
 
 const HZ=27000000, N=4096, TS=188;
@@ -26,13 +26,19 @@ function samples(b:Buffer,start:number,pid:number){
 const near=(raw:number,expected:number)=>raw+Math.round((expected-raw)/PCR_WRAP)*PCR_WRAP;
 
 // Request-local only. Never serialize sparse observations as a verified full index.
-export async function recordingClock(file:string,size:number,pid:number){
+export async function recordingClock(file:string,size:number,pid?:number,window=N){
  const f=await open(file,'r'),count=Math.floor(size/TS);
  try{
 
-  const points=samples(await read(f,0,Math.min(count,N)),0,pid);
+  const head=await read(f,0,Math.min(count,window));
+  if(pid===undefined){
+   const t=inspectTs(head);
+   if(t.packetSize!==TS||t.syncOffset!==0||t.pcrPid===null)throw Error('Missing aligned recording PCR PID');
+   pid=t.pcrPid;
+  }
+  const points=samples(head,0,pid);
   if(points.length<2)throw Error('Missing starting PCR pair');
-  const tail=Math.max(N,count-N);
+  const tail=Math.max(window,count-window);
   // For very long captures sample sparse interior anchors to disambiguate
   // the ~26.5 h PCR modulus. Keep startup I/O bounded even for huge files.
   const stride=Math.max(Math.floor(8*1024**3/TS),Math.ceil(count/32));
@@ -41,7 +47,7 @@ export async function recordingClock(file:string,size:number,pid:number){
    if(observed.length>=2)points.push(observed[Math.floor(observed.length/2)]);
   }
   if(tail<count)points.push(...samples(await read(f,tail,count),tail,pid));
-  if(count>2*N&&points.at(-2)!.packet<tail)throw Error('Missing ending PCR pair');
+  if(count>2*window&&points.at(-2)!.packet<tail)throw Error('Missing ending PCR pair');
   // Ignore isolated damaged observations inside either endpoint window.
   for(let i=1;i+1<points.length;){
    const [a,b,c]=points.slice(i-1,i+2);
@@ -49,6 +55,7 @@ export async function recordingClock(file:string,size:number,pid:number){
    if(c.packet-a.packet<N&&diff>0&&diff<HZ&&(step<=0||step>=diff))points.splice(i,1);
    else i++;
   }
+  if(count>2*window&&(points[1]?.packet>=window||points.at(-2)!.packet<tail))throw Error('Incomplete PCR pairs');
   let offset=0;
   for(let i=1;i<points.length;i++){
    const a=points[i-1],b=points[i];
@@ -61,6 +68,17 @@ export async function recordingClock(file:string,size:number,pid:number){
     durationSeconds,averageBitrate:(b.packet-a.packet)*TS*8/durationSeconds,discontinuities:0,invalidIntervals:0};
   return index;
  }finally{await f.close();}
+}
+
+// Only called for requested rows with no validated cached duration.
+// Increase the endpoint window for sparse PCR or a delayed PMT. Never scan
+// between windows to obtain a duration or substitute the EIT scheduled length.
+export async function browseClock(file:string,size:number){
+ for(const window of [1536,N,8*N]){
+  try{return await recordingClock(file,size,undefined,window);}
+  catch(error){if(window===8*N||size<=window*TS)throw error;}
+ }
+ throw Error('No recording clock');
 }
 
 // Resolve both NPT bounds on actual local PCR pairs, including block rounding.

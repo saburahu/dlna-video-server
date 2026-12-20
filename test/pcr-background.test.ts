@@ -4,7 +4,7 @@ import {promises as fs} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {createPcrBackground} from '../src/pcr-background.js';
+import {createPcrBackground} from './legacy-pcr-fixture.js';
 import {clearPcrIndexCache,pcrIndexCacheStatus} from '../src/pcr-index.js';
 import {syntheticTs} from './ts-fixture.js';
 

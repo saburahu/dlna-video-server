@@ -26,10 +26,10 @@ loadTrial().catch(e=>{$("#state").textContent="エラー";toast(e.message)});
 
 let pcrState;
 async function refreshPcr(fill=false){
- pcrState=await api('/api/pcr-cache');const p=pcrState,c=Object.fromEntries(p.counts.map(x=>[x.state,x.count]));const total=['pending','building','ready','failed','unsupported'].reduce((n,k)=>n+(c[k]||0),0),done=(c.ready||0)+(c.unsupported||0);
- $('#pcrSummary').textContent='対象TS '+total+' ／ 生成済み '+(c.ready||0)+' ／ 待ち '+(c.pending||0)+' ／ 失敗 '+(c.failed||0)+' ／ PCRなし '+(c.unsupported||0)+' ／ '+(total?Math.round(done/total*100):0)+'%';
+ pcrState=await api('/api/pcr-cache');const p=pcrState,c=Object.fromEntries(p.counts.map(x=>[x.state,x.count]));const total=p.listing?.total??0,done=p.listing?.checked??0;
+ $('#pcrSummary').textContent='録画一覧の軽量解析 '+done+' / '+total+' 件（確認済み・失敗を含む） ／ 残り '+(total-done)+' 件。全編索引の自動生成は行いません。';
  $('#pcrProgress').value=total?done/total*100:0;
- $('#pcrDetails').textContent='状態: '+p.reason+' ／ 清掃保留: '+(p.cleanupHold||'なし')+'\n現在: '+(p.work.active?.source||'なし')+'\nキャッシュ: '+size(p.usage?.bytes||0)+' / '+(p.policy.maxDiskBytes===null?'無制限':size(p.policy.maxDiskBytes))+' ／ '+(p.usage?.files||0)+'ファイル\nディスク空き: '+(p.freeBytes===null?'未測定':size(p.freeBytes))+'\n今回の生成成功: '+p.success+' ／ 失敗: '+p.failed+' ／ 中断・保留: '+p.deferred+'\n清掃候補: '+(c.missing||0)+' ／ 清掃済み: '+p.cleaned+' ／ 除外ルート: '+(c.detached||0)+'\n'+(p.lastError||'')+'\n保存先の保留: '+JSON.stringify(p.rootHolds)+'\n直近の保留・失敗: '+JSON.stringify(p.recentErrors);
+ $('#pcrDetails').textContent='状態: '+p.reason+' ／ 清掃保留: '+(p.cleanupHold||'なし')+'\n現在: '+(p.work.active?.source||'なし')+'\nキャッシュ: '+size(p.usage?.bytes||0)+' / '+(p.policy.maxDiskBytes===null?'無制限':size(p.policy.maxDiskBytes))+' ／ '+(p.usage?.files||0)+'ファイル\nディスク空き: '+(p.freeBytes===null?'未測定':size(p.freeBytes))+'\n一覧確認完了: '+p.metadataSuccess+' ／ 失敗: '+p.metadataFailed+' ／ 中断・保留: '+p.metadataDeferred+'\n清掃候補: '+(c.missing||0)+' ／ 清掃済み: '+p.cleaned+' ／ 除外ルート: '+(c.detached||0)+'\n'+(p.lastError||'')+'\n保存先の保留: '+JSON.stringify(p.rootHolds)+'\n直近の保留・失敗: '+JSON.stringify(p.recentErrors);
  $('#pcrPause').textContent=p.policy.paused?'再開':'一時停止';
  if(fill){const f=$('#pcrForm');f.enabled.checked=p.policy.enabled;f.rate.value=p.policy.readBytesPerSecond/1048576;f.free.value=p.policy.minFreeBytes/1073741824;f.capacity.value=p.policy.maxDiskBytes===null?'':p.policy.maxDiskBytes/1073741824;}
 }

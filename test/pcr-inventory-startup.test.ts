@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {promises as fs} from 'node:fs';import os from 'node:os';import path from 'node:path';
-import {DatabaseSync} from 'node:sqlite';import {createPcrBackground} from '../src/pcr-background.js';
+import {DatabaseSync} from 'node:sqlite';import {createPcrBackground} from './legacy-pcr-fixture.js';
 
 test('PCR inventory is committed as a whole; failed enumeration retains old rows and restart reconciles deletions',async t=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'pt3-pcr-inventory-')),cache=path.join(root,'pcr-cache');

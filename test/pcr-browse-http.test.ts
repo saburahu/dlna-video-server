@@ -45,11 +45,11 @@ test('1500 TS folder HTTP paging and repeated automatic scans create zero indexe
  const cap=await browse(virtualId(folder,'media',0,1000),0,0);assert.match(cap.soap,/<NumberReturned>200<\/NumberReturned>/);
  const scans=(await worker()).scans;await waitForScans(scans+2);assert.equal((await status()).pcrCache.builds,0);
  first=(await browse(virtualId(folder,'media',0,1000),0,5,'+dc:title')).didl;assert.match(first,/<dc:title>0000/);
- const tag=/<res\b[^>]*>/.exec(first!)![0];assert.ok(!tag.includes('size='));const url=/<res\b[^>]*>([^<]+)<\/res>/.exec(first!)![1].replaceAll('&amp;','&');
+ const tag=/<res\b[^>]*>/.exec(first!)![0];assert.ok(tag.includes('size=')&&tag.includes('duration="00:00:00.200"'));const url=/<res\b[^>]*>([^<]+)<\/res>/.exec(first!)![1].replaceAll('&amp;','&');
  for(let i=0;i<2;i++){const r=await fetch(url,{headers:{'TimeSeekRange.dlna.org':'npt=0-0.1'}});assert.equal(r.status,200);assert.ok((await r.arrayBuffer()).byteLength>0);assert.equal((await status()).pcrCache.builds,1);}
  const warm=await browse(virtualId(folder,'media',0,1000),0,5,'+dc:title');assert.ok(/<res\b[^>]*>/.exec(warm.didl)![0].includes('size='));
  await fs.writeFile(path.join(media,'0000.ts'),syntheticTs(2000,5000));
- const stale=await browse(virtualId(folder,'media',0,1000),0,5,'+dc:title');assert.ok(!/<res\b[^>]*>/.exec(stale.didl)![0].includes('size='));assert.equal((await status()).pcrCache.builds,1);
+ const stale=await browse(virtualId(folder,'media',0,1000),0,5,'+dc:title');assert.match(stale.didl,/<res\b[^>]*duration="00:00:00.400"/);assert.equal((await status()).pcrCache.builds,1);
  const updated=await fetch(url,{headers:{'TimeSeekRange.dlna.org':'npt=0-0.1'}});assert.equal(updated.status,200);await updated.arrayBuffer();assert.equal((await status()).pcrCache.builds,2);assert.equal((await fs.readdir(path.join(data,'pcr-cache'))).length,1);
  console.log('PCR_FOLDER_1500',JSON.stringify({firstMs:times[0],middleMs:times[7],lastMs:times.at(-1),maxMs:Math.max(...times),pages:times.length,browseBuilds:0,automaticScans:(await worker()).scans,rss:process.memoryUsage().rss}));
 });

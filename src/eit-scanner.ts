@@ -1,6 +1,6 @@
 import {createReadStream,promises as fs} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {inspectTs} from './core.js';
+import {inspectTs,readPcr} from './core.js';
 import {buildPcrIndex} from './pcr-index.js';
 import {packetTime} from './time-seek.js';
 import {SectionAssembler} from './psi-scanner.js';
@@ -128,12 +128,26 @@ async function scan(filePath:string,options:EitScanOptions,control?:PcrWorkContr
   for(const o of observations)if(recordingStartTimeMs!==undefined)o.observedTimeMs=recordingStartTimeMs+o.recordingSeconds*1000;
   const serviceId=options.serviceId??options.reservation?.serviceId??(pat.size===1?[...pat.keys()][0]:undefined);
   const selection=duration===null?null:selectRecordingEvent(observations,{durationSeconds:duration,startTimeMs:recordingStartTimeMs,serviceId,transportStreamId:patTsid},options.reservation);
-  const complete=!preview&&firstPacket===0&&limit===before.size;
+  // Only a short recording entirely in the already-read prefix can supply
+  // complete evidence. Never extend the read to establish completeness.
+  function intactPrefix(clock:PcrIndex){
+   let observed=0;
+   for(let i=0;i<initial.length;i+=188){
+    if(initial[i]!==0x47||(initial[i+1]&128))return false;
+    if(((initial[i+1]&31)*256+initial[i+2])!==clock.pid||readPcr(initial,i)===null)continue;
+    const q=clock.points[observed],prev=clock.points[observed-1];
+    if(!q||q.packet!==i/188||(initial[i+5]&128)||(prev&&q.unwrappedPcr-prev.unwrappedPcr>270000000))return false;
+    observed++;
+   }
+   return observed===clock.points.length;
+  }
+  const complete=firstPacket===0&&limit===before.size&&(!preview||(
+    initial.length===before.size&&before.size%188===0&&clockValid&&intactPrefix(index!)));
   const range=recordingRange(timeAnchors,complete&&scopeConsistent&&pat.size===1?duration:null,Math.max(index?.discontinuities??0,index?.invalidIntervals??0));
   if(selection && (!complete || recordingStartTimeMs===undefined))selection.provisional=true;
   const after=await fs.stat(filePath);
   if(before.size!==after.size||before.mtimeMs!==after.mtimeMs)throw new Error('Recording changed during EIT scan');
-  return {pcrPid:index?.pid??null,sourceFingerprint:{size:before.size,mtimeMs:before.mtimeMs},complete,readBytes,packetCount:packet-firstPacket,firstPacket,endPacket:packet,packetSize:size,trailingBytes:pending.length,
+  return {previewBitrate:preview?index?.averageBitrate:undefined,pcrPid:index?.pid??null,sourceFingerprint:{size:before.size,mtimeMs:before.mtimeMs},complete,readBytes,packetCount:packet-firstPacket,firstPacket,endPacket:packet,packetSize:size,trailingBytes:pending.length,
     elapsedMs:performance.now()-started,indexMs,clockValid,durationSeconds:duration,recordingStartTimeMs:recordingStartTimeMs??null,
     timeAnchorCount:anchors.length,timeAnchorSpreadMs:spread,serviceId:serviceId??null,patServices:[...pat.keys()],
     transportStreamId:patTsid,scopeConsistent,services:[...services.values()],networks:[...networks.values()],recordingRange:range,

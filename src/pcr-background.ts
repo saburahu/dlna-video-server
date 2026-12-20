@@ -2,7 +2,7 @@ import {promises as fs} from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {configurePcrCache,pcrCacheEntryInfo} from './pcr-cache.js';
-import {buildPcrIndex,forgetPcrIndex} from './pcr-index.js';
+import {forgetPcrIndex} from './pcr-index.js';
 import {pcrWork,PcrDeferred} from './pcr-work.js';
 import {sourcePathKey,withinSourcePath,type RecordingInventory} from './library-discovery.js';
 import {DiagnosticLog} from './diagnostic-log.js';
@@ -17,7 +17,7 @@ export function validatePcrPolicy(input:unknown):PcrBackgroundPolicy{
  for(const k of ['readBytesPerSecond','settleMs','idleGraceMs','minFreeBytes','cleanupGraceMs','cleanupBatch'] as const)if(!Number.isSafeInteger(p[k])||p[k]<0)throw Error('Invalid '+k);
  if(p.readBytesPerSecond<65536||p.readBytesPerSecond>64*1024**2||p.cleanupBatch<1||p.cleanupBatch>20||p.maxDiskBytes!==null&&(!Number.isSafeInteger(p.maxDiskBytes)||p.maxDiskBytes<1))throw Error('Invalid PCR resource limit');return p;
 }
-export function createPcrBackground(data:string,folders:()=>string[],trace:(event:string,detail:unknown)=>void,deps:{now?:()=>number;free?:()=>Promise<number>;busy?:()=>boolean;preview?:(source:string,rate:number)=>Promise<void>;metadata?:(source:string,options:{background:true;bytesPerSecond:number})=>Promise<void>}={}){
+export function createPcrBackground(data:string,folders:()=>string[],trace:(event:string,detail:unknown)=>void,deps:{legacyIndex?:typeof import("./pcr-index.js").buildPcrIndex;now?:()=>number;free?:()=>Promise<number>;busy?:()=>boolean;preview?:(source:string,rate:number)=>Promise<void>;metadata?:(source:string,options:{background:true;bytesPerSecond:number})=>Promise<void>}={}){
  data=path.resolve(data);const cacheDir=path.join(data,'pcr-cache'),policyFile=path.join(data,'pcr-cache-policy.json'),now=deps.now??Date.now;
  let configuration:Promise<unknown>=Promise.resolve();let opening:Promise<void>|undefined;let db:DatabaseSync|undefined,policy={...DEFAULT_PCR_POLICY},timer:ReturnType<typeof setTimeout>|undefined,maintenance:Promise<void>|undefined,generation:Promise<void>|undefined;
  let closed=false,started=false,pending:RecordingInventory|undefined,lastMedia=now(),lastSpaceCheck=0,lastError:string|null=null,freeBytes:number|null=null,reason='starting',cleanupHold:string|null=null;
@@ -97,7 +97,7 @@ export function createPcrBackground(data:string,folders:()=>string[],trace:(even
    const st=await fs.stat(row.source);if(`${st.size}:${st.mtimeMs}`!==row.fingerprint)throw new PcrDeferred('source-changed');
    const existing=await pcrCacheEntryInfo(row.source);
    if((row.observations<2||row.stable_since>now()-policy.settleMs||st.mtimeMs>now()-policy.settleMs)&&existing?.key!==row.fingerprint)throw new PcrDeferred('source-settling');
-   const index=await buildPcrIndex(row.source,{background:true,bytesPerSecond:policy.readBytesPerSecond});
+   const index=await deps.legacyIndex!(row.source,{background:true,bytesPerSecond:policy.readBytesPerSecond});
    const cache=await pcrCacheEntryInfo(row.source);
    if(!cache||cache.key!==row.fingerprint)throw new PcrDeferred('cache-not-persisted');
    db!.prepare("UPDATE pcr_sources SET state=?,cache_key=?,cache_bytes=?,error=NULL,retry_at=0 WHERE path_key=? AND fingerprint=? AND state IN ('building','ready')").run(index?'ready':'unsupported',row.fingerprint,cache?.bytes??0,row.path_key,row.fingerprint);
@@ -155,24 +155,28 @@ export function createPcrBackground(data:string,folders:()=>string[],trace:(even
   if(policy.paused){reason='paused';return;}
   if(now()-lastMedia<policy.idleGraceMs){reason='idle-grace';return;}
   if(await space()<policy.minFreeBytes+64*1024**2){reason='low-free-space';pcrWork.interrupt(reason);return;}
-  // Cover the inventory with bounded listing probes before any multi-GB jobs.
+  // The server supplies preview. This mode never falls through to index or EIT generation.
   if(deps.preview&&!generation){
    db!.exec('CREATE TEMP TABLE IF NOT EXISTS previews (path_key TEXT PRIMARY KEY, fingerprint TEXT)');
    const next=db!.prepare(`SELECT s.* FROM pcr_sources s JOIN pcr_roots r ON r.path_key=s.root
     LEFT JOIN previews v ON v.path_key=s.path_key AND v.fingerprint=s.fingerprint
-    WHERE v.path_key IS NULL AND r.blocked IS NULL AND s.state IN ('pending','failed','ready')
-    AND s.size>4194304 AND s.mtime<=? ORDER BY s.mtime DESC LIMIT 1`).get(now()-policy.settleMs) as any;
+    WHERE v.path_key IS NULL AND r.blocked IS NULL AND s.state IN ('pending','failed','ready','unsupported')
+    AND s.mtime<=? ORDER BY s.mtime DESC LIMIT 1`).get(now()-policy.settleMs) as any;
    if(next){
     reason='listing';
     generation=(async()=>{
-     try{await deps.preview!(next.source,policy.readBytesPerSecond);}
-     catch(e){if(e instanceof PcrDeferred)return;trace('PCR_PREVIEW_FAILED',{error:String(e)});}
+     try{await deps.preview!(next.source,policy.readBytesPerSecond);counters.metadataSuccess++;}
+     catch(e){if(e instanceof PcrDeferred){counters.metadataDeferred++;return;}counters.metadataFailed++;trace('PCR_PREVIEW_FAILED',{error:String(e)});}
+     if(closed)return;
      db!.prepare('INSERT OR REPLACE INTO previews VALUES (?,?)').run(next.path_key,next.fingerprint);
     })().finally(()=>{generation=undefined;});
     return;
    }
   }
   await cleanup();
+  if(!deps.legacyIndex||deps.preview){reason=generation?'listing':'listing-complete';return;}
+  // Only migration/cache test fixtures inject the legacy builder. There is
+  // no product setting, API or automatic path that supplies this dependency.
   if(policy.maxDiskBytes!==null&&Number((db!.prepare('SELECT coalesce(sum(bytes),0) bytes FROM pcr_files').get() as any).bytes)>=policy.maxDiskBytes){reason='capacity-limit';return;}
   if(generation){reason='generating';return;}
   // A stable startup inventory must not wait for the next (possibly 30 minute)
@@ -206,12 +210,22 @@ export function createPcrBackground(data:string,folders:()=>string[],trace:(even
    return undefined;
   },
   /** Cache refresh remains read-only w.r.t. TS; only enqueue invalidated cache rows. */
-  async recheckMetadata(sources:string[]){await open();if(closed)return;db!.exec('BEGIN');try{for(const source of sources)db!.prepare("UPDATE pcr_sources SET metadata_state='pending',metadata_retry_at=0,metadata_attempts=0 WHERE path_key=? AND state IN ('ready','unsupported')").run(sourcePathKey(source));db!.exec('COMMIT');}catch(e){db!.exec('ROLLBACK');throw e;}},
+  async recheckMetadata(sources:string[]){await open();if(closed)return;
+   if(deps.preview){
+    if(db!.prepare("SELECT 1 FROM sqlite_temp_master WHERE name='previews'").get()){
+     const clear=db!.prepare('DELETE FROM previews WHERE path_key=?');
+     for(const source of sources)clear.run(sourcePathKey(source));
+    }
+    return;
+   }
+   db!.exec('BEGIN');try{for(const source of sources)db!.prepare("UPDATE pcr_sources SET metadata_state='pending',metadata_retry_at=0,metadata_attempts=0 WHERE path_key=? AND state IN ('ready','unsupported')").run(sourcePathKey(source));db!.exec('COMMIT');}catch(e){db!.exec('ROLLBACK');throw e;}},
   accept(snapshot:RecordingInventory){pending=snapshot;},
   start(){if(!started&&!closed){started=true;void tick();}},
   runOnce:run,
   async inspect(){await open();try{await space();}catch(e){lastError=String(e);}return this.status();},
-  status(){const counts=db?.prepare('SELECT state,count(*) count FROM pcr_sources GROUP BY state').all()??[],usage=db?.prepare('SELECT count(*) files,coalesce(sum(bytes),0) bytes FROM pcr_files').get();const rootHolds=db?.prepare('SELECT source,blocked reason FROM pcr_roots WHERE blocked IS NOT NULL').all()??[],recentErrors=db?.prepare('SELECT source,error,retry_at FROM pcr_sources WHERE error IS NOT NULL ORDER BY retry_at DESC LIMIT 5').all()??[];const metadataCounts=db?.prepare("SELECT coalesce(metadata_state,'pending') state,count(*) count FROM pcr_sources GROUP BY metadata_state").all()??[];return {policy:{...policy},reason,cleanupHold,rootHolds,recentErrors,metadataCounts,freeBytes,lastError,...counters,counts,usage,work:pcrWork.status()};},
+  status(){const listing=deps.preview&&db?.prepare("SELECT 1 FROM sqlite_temp_master WHERE name='previews'").get()?
+   db.prepare("SELECT count(*) total,count(v.path_key) checked FROM pcr_sources s LEFT JOIN previews v ON v.path_key=s.path_key AND v.fingerprint=s.fingerprint WHERE s.state NOT IN ('missing','detached','cleaned')").get():undefined;
+   const counts=db?.prepare('SELECT state,count(*) count FROM pcr_sources GROUP BY state').all()??[],usage=db?.prepare('SELECT count(*) files,coalesce(sum(bytes),0) bytes FROM pcr_files').get();const rootHolds=db?.prepare('SELECT source,blocked reason FROM pcr_roots WHERE blocked IS NOT NULL').all()??[],recentErrors=db?.prepare('SELECT source,error,retry_at FROM pcr_sources WHERE error IS NOT NULL ORDER BY retry_at DESC LIMIT 5').all()??[];const metadataCounts=db?.prepare("SELECT coalesce(metadata_state,'pending') state,count(*) count FROM pcr_sources GROUP BY metadata_state").all()??[];return {listing,policy:{...policy},reason,cleanupHold,rootHolds,recentErrors,metadataCounts,freeBytes,lastError,...counters,counts,usage,work:pcrWork.status()};},
   configure(patch:Partial<PcrBackgroundPolicy>){const job=configuration.then(async()=>{await open();if(closed)throw Error('PCR manager stopped');const next=validatePcrPolicy({...policy,...patch}),tmp=policyFile+'.tmp';await fs.writeFile(tmp,JSON.stringify(next,null,2));await fs.rename(tmp,policyFile);policy=next;installCachePolicy();pcrWork.pause(policy.paused||!policy.enabled);lastSpaceCheck=0;return this.status();});configuration=job.catch(()=>{});return job;},
   async stop(){closed=true;if(timer)clearTimeout(timer);pcrWork.cancelBackground('shutdown');await configuration;await maintenance;await generation;await opening?.catch(()=>{});pcrWork.observer(()=>{});configurePcrCache({maxDiskBytes:null,minFreeBytes:2*1024**3});db?.close();db=undefined;}
  };

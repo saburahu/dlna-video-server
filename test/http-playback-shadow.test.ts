@@ -38,10 +38,9 @@ test('normal HTTP shadow cache failure preserves full TS/TTS, HEAD, TimeSeek, Ra
       body: `<ObjectID>${id}</ObjectID><BrowseFlag>${metadata ? 'BrowseMetadata' : 'BrowseDirectChildren'}</BrowseFlag><StartingIndex>0</StartingIndex><RequestedCount>0</RequestedCount>` });
     assert.equal(r.status, 200); return (await r.text()).replace(/:\d+\//g, ':PORT/');
   };
-  const cold=await browse(base,'all');assert.ok(!cold.includes(' size=&quot;'),'Unindexed wrapped size is unknown');
+  const cold=await browse(base,'all');assert.ok(cold.includes(' duration=&quot;')&&cold.includes(' size=&quot;'),'Cold recording already has its seek clock');
   assert.equal((await fetch(base+'/api/status').then(r=>r.json())).pcrCache.builds,0,'Browse must not prepare a PCR index');
-  // Compare equivalent warm metadata on both runs. Playback, not Browse,
-  // establishes the exact wrapped size persisted for subsequent processes.
+  // Compare equivalent metadata on both runs.
   await receive(base,{method:'HEAD',headers:{}});
   // The programme projection deliberately gives each boot a fresh directory epoch.
   // Compare every DIDL field while checking, rather than ignoring, that epoch.

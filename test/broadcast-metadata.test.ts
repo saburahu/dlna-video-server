@@ -11,7 +11,7 @@ import {scanRecordingEit} from '../src/eit-scanner.js';
 import {RecordingMetadataCache,summarizeEit,metadataDisplay,validMetadata} from '../src/recording-metadata.js';
 import {browseDIDL} from '../src/upnp.js';import {profiles} from '../src/core.js';
 import {createPcrWork,pcrWork,PcrDeferred} from '../src/pcr-work.js';
-import {createPcrBackground} from '../src/pcr-background.js';
+import {createPcrBackground} from './legacy-pcr-fixture.js';
 import {clearPcrIndexCache,buildPcrIndex} from '../src/pcr-index.js';
 
 import {base,sdt,fixture} from './broadcast-fixture.js';

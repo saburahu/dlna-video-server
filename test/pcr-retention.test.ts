@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {promises as fs} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {createPcrBackground} from '../src/pcr-background.js';
+import {createPcrBackground} from './legacy-pcr-fixture.js';
 import {buildPcrIndex,clearPcrIndexCache} from '../src/pcr-index.js';
 import {pcrCacheEntryInfo,configurePcrCache,pcrCacheStatus} from '../src/pcr-cache.js';
 import {pcrWork} from '../src/pcr-work.js';

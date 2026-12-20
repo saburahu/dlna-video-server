@@ -1,6 +1,7 @@
+import {applyRecordingMetadata} from './store.js';
 import {listingChanged} from './store.js';
 import {publishPreview,previewFor,summarizeEit} from './recording-metadata.js';
-import {recordingClock,refine,rollingSource,smallRecording} from './rolling-pcr.js';
+import {browseClock,recordingClock,refine,rollingSource,smallRecording} from './rolling-pcr.js';
 import {createProgrammeProjection,programmeEnabled,parseProgrammeId,programmeLegacyId,programmeSlice,programmePlan} from './recording-programme.js';
 import {PRODUCT_VERSION} from './product-version.js';
 import { createReadStream, promises as fs } from "node:fs";
@@ -18,7 +19,7 @@ import { ffprobeDiagnostic, refreshMetadata, loadStore, programs, scanFolders, s
 import {createPcrBackground} from './pcr-background.js';
 import {pcrWork,PcrDeferred} from './pcr-work.js';
 import {RecordingMetadataCache} from './recording-metadata.js';
-import {applyRecordingMetadata} from './store.js';
+
 import { Tts192Transform } from "./tts.js";
 import { contentPacketLayout, ContentPacketTransform } from "./content-packet.js";
 import { formatNpt, packetTime, timeSeekProfile, timeSeekSlice } from "./time-seek.js";
@@ -61,11 +62,35 @@ const programmeProjection:ReturnType<typeof createProgrammeProjection>=createPro
 const pcrBackground=createPcrBackground(path.resolve(process.env.PT3_DATA_DIR||'data'),()=>settings.folders,(event,detail)=>{log('PCR_BACKGROUND',event,detail);if(event==='PCR_BACKGROUND_COMPLETE'||event==='PCR_CACHE_CLEANED')programmeProjection.invalidate((detail as {source?:string}).source);},{
  busy:()=>experimentalCatalog.jitStatus().some(s=>s.active||s.executors),
  async preview(source,rate){
-  if((await recordingMetadataCache.lookup(source)).state==='confirmed')return;
+  const warm=async()=>{
+   if(programmeProjection.enabled)for(const p of programs.filter(p=>p.published&&path.resolve(p.filePath).toLowerCase()===path.resolve(source).toLowerCase()))await programmeProjection.warm(p,profiles[settings.profile]);
+  };
+  const cached=await recordingMetadataCache.lookup(source);
+  // A prior installation with programme mode disabled may lack timeline
+  // evidence. Only backfill when the whole clip fits in the prefix.
+  if(cached.state==='confirmed'&&(!programmeProjection.enabled||cached.timelineScope?.programme||
+     (await fs.stat(source)).size>512*1024)){
+   await warm();
+   return;
+  }
   const scan=await (await import('./eit-scanner.js')).previewRecording(source,rate);
   const st=await fs.stat(source);
   if(st.size!==scan.sourceFingerprint.size||st.mtimeMs!==scan.sourceFingerprint.mtimeMs)throw new PcrDeferred('source-changed');
+  if(scan.complete){
+   // Reuse the observations, not the scanner. Never let a replacement file
+   // inherit the result of a prior probe.
+   const bounded=new RecordingMetadataCache(undefined,async file=>{
+    const current=await fs.stat(file);
+    if(current.size!==st.size||current.mtimeMs!==st.mtimeMs)throw new PcrDeferred('source-changed');
+    return scan;
+   },settings.folders);
+   const result=await bounded.analyze(source,true);
+   if(result.metadata.state==='pending')throw new PcrDeferred('metadata-pending');
+   applyRecordingMetadata(source,result.metadata,st.size,st.mtime);
+   await warm();
+  }
   if(!scan.durationSeconds)return;
+  if(scan.previewBitrate)pcrBackground.rememberClock(source,st.size+':'+st.mtimeMs,scan.durationSeconds,scan.previewBitrate);
   const primary=scan.selection?.primary;
   const dominant=scan.scopeConsistent&&scan.patServices.length===1&&scan.serviceId===primary?.serviceId&&
     scan.selection?.reason==='recording-overlap'&&scan.recordingStartTimeMs!==null&&
@@ -75,14 +100,6 @@ const pcrBackground=createPcrBackground(path.resolve(process.env.PT3_DATA_DIR||'
   publishPreview(source,{station,size:st.size,modified:st.mtime.toISOString(),duration:scan.durationSeconds,
     title:dominant?summarizeEit(scan).title:undefined});
   listingChanged();
- },
- async metadata(source,options){const before=await fs.stat(source),previous=await recordingMetadataCache.lookup(source),result=await recordingMetadataCache.analyze(source,previous.state==='error',options);
-  const after=await fs.stat(source);if(before.size!==after.size||before.mtimeMs!==after.mtimeMs)throw new PcrDeferred('source-changed');
-  const changed=applyRecordingMetadata(source,result.metadata,before.size,before.mtime);
-  if(programmeProjection.enabled)for(const p of programs.filter(p=>p.published&&path.resolve(p.filePath).toLowerCase()===path.resolve(source).toLowerCase()))await programmeProjection.warm(p,profiles[settings.profile]);
-  if(!result.cached||changed)log('RECORDING_METADATA','録画メタデータを更新',{state:result.metadata.state,changed,cached:result.cached});
-  if(result.metadata.state==='pending')throw new PcrDeferred('metadata-pending');
-  if(result.metadata.state==='error')throw Error('Recording metadata analysis failed');
  }
 });
 observeRecordingInventory(snapshot=>pcrBackground.accept(snapshot));
@@ -165,12 +182,21 @@ async function contentPacketResources(ids: string[], profileName = settings.prof
       size=contentPacketLayout(mediaSize(st.size,profile),index.averageBitrate*192/188).servedBytes;
       if(profileName===REGZA_BUFFERED_PROFILE||(settings.timeSeekProgramIds??[]).includes(id))durationSeconds=packetTime(index,index.packetCount);
     }else{
-      if(profileName===REGZA_BUFFERED_PROFILE){
+      const summary=await cachedPcrSummary(p.filePath);
+      if(profileName===REGZA_BUFFERED_PROFILE&&(!summary?.seekDuration||summary.discontinuities||summary.invalidIntervals)){
         const hint=pcrBackground.endpoint(p.filePath,st.size+':'+st.mtimeMs);
         durationSeconds=hint?.duration??previewFor(p)?.duration;
         if(hint)size=contentPacketLayout(mediaSize(st.size,profile),hint.bitrate*192/188).servedBytes;
+        else try{
+          const clock=await browseClock(p.filePath,st.size);
+          const after=safeStat(p.filePath);
+          if(after?.size===st.size&&after.mtimeMs===st.mtimeMs){
+            durationSeconds=packetTime(clock,clock.packetCount);
+            size=contentPacketLayout(mediaSize(st.size,profile),clock.averageBitrate*192/188).servedBytes;
+            pcrBackground.rememberClock(p.filePath,st.size+':'+st.mtimeMs,durationSeconds,clock.averageBitrate);
+          }
+        }catch{ /* Keep the recording visible. Never invent a seek duration. */ }
       }
-      const summary=await cachedPcrSummary(p.filePath);
       if(summary && !(profileName===REGZA_BUFFERED_PROFILE&&(summary.discontinuities||summary.invalidIntervals))){
         if(summary.packetCount!==Math.floor(st.size/188)||((profileName===REGZA_BUFFERED_PROFILE||(settings.timeSeekProgramIds??[]).includes(id))&&(summary.discontinuities||summary.invalidIntervals)))throw new Error('Content Packet公開対象の連続188バイトTS条件外');
         size=contentPacketLayout(mediaSize(st.size,profile),summary.averageBitrate*192/188).servedBytes;
@@ -219,8 +245,10 @@ async function serveMedia(req: IncomingMessage, res: ServerResponse, id: string,
           await cachedPcrIndex(p.filePath,st.size+':'+st.mtimeMs);
         if(saved&&!saved.discontinuities&&!saved.invalidIntervals)pcrIndex=saved;
         else {
-          pcrIndex=await recordingClock(p.filePath,st.size,ts.pcrPid);
+          pcrIndex=await recordingClock(p.filePath,st.size,ts.pcrPid)
+            .catch(()=>recordingClock(p.filePath,st.size,ts.pcrPid!,32768));
           rolling=true;
+          if(!pcrBackground.endpoint(p.filePath,st.size+':'+st.mtimeMs))listingChanged();
           pcrBackground.rememberClock(p.filePath,st.size+':'+st.mtimeMs,
             packetTime(pcrIndex,pcrIndex.packetCount),pcrIndex.averageBitrate);
         }
