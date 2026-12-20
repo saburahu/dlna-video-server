@@ -4,6 +4,7 @@ import {createImageDelivery,photoItem,PHOTO_ROOT} from './image-delivery.js';
 import {librarySwitch,libraryPagePlan,combineLibraryPage,LIBRARY_VIEWS} from './recording-library.js';
 import {developmentDirectory} from './public-directory.js';
 import {createExperimentalJit,inspectJitMetadata,type JitResource} from './experimental-jit.js';
+import {validMetadata} from './recording-metadata.js';
 import {cameraTsClassification,cameraTsFilename,cameraTsInput} from './camera-ts-input.js';
 import {withinSourcePath} from './library-discovery.js';
 import type {Program} from './store.js';
@@ -185,6 +186,15 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
   };
   return {
     async cameraResource(program:Program, remote:string, base:string){
+      // A verified broadcast event from the recording cache also identifies
+      // legacy rows without a source classification. Never infer this from
+      // publication alone: historical inventories include camera files.
+      if(program.sourceClassification?.kind==='broadcast-ts')return;
+      if(!program.sourceClassification && program.published && program.metadata?.state==='confirmed' &&
+         validMetadata(program.metadata)){
+        const st=await fs.stat(program.filePath).catch(()=>undefined);
+        if(st?.isFile()&&st.size===program.size&&st.mtime.toISOString()===program.modified)return;
+      }
       if(!await integrationEnabled())return;
       const result=await cameraEntry(program);
       if(!result.camera)return;

@@ -71,6 +71,16 @@ const pcrBackground=createPcrBackground(path.resolve(process.env.PT3_DATA_DIR||'
   if(cached.state==='confirmed'&&(!programmeProjection.enabled||cached.timelineScope?.programme||
      (await fs.stat(source)).size>512*1024)){
    await warm();
+   // Old EIT entries can be complete without a recording clock. Backfill
+   // only missing bounds in the existing, playback-preemptible preview job.
+   if(settings.profile===REGZA_BUFFERED_PROFILE){
+    const st=await fs.stat(source),key=st.size+':'+st.mtimeMs;
+    if(!pcrBackground.endpoint(source,key)&&!(await cachedPcrSummary(source,st))?.seekDuration){
+     await pcrWork.run({source,key:'listing-clock:'+key,background:true,yieldToMedia:true,bytesPerSecond:rate},async control=>{
+      if(!pcrBackground.endpoint(source,key))await listingClock(source,st,control);
+     });
+    }
+   }
    return;
   }
   const scan=await (await import('./eit-scanner.js')).previewRecording(source,rate);
@@ -164,6 +174,14 @@ async function readMediaPrefix(filePath: string) {
 }
 async function inspectMedia(filePath: string) { return inspectTs(await readMediaPrefix(filePath)); }
 
+async function listingClock(source:string,st:{size:number;mtimeMs:number},control?:import('./pcr-work.js').PcrWorkControl){
+  const clock=await browseClock(source,st.size,control);
+  const after=safeStat(source);
+  if(after?.size!==st.size||after.mtimeMs!==st.mtimeMs)return;
+  const duration=packetTime(clock,clock.packetCount),bitrate=clock.averageBitrate;
+  pcrBackground.rememberClock(source,st.size+':'+st.mtimeMs,duration,bitrate);
+  return {duration,bitrate};
+}
 async function contentPacketResources(ids: string[], profileName = settings.profile, build = true) {
   const resources = new Map<string, MediaResource>();
   const profile = profiles[profileName];
@@ -182,18 +200,16 @@ async function contentPacketResources(ids: string[], profileName = settings.prof
       size=contentPacketLayout(mediaSize(st.size,profile),index.averageBitrate*192/188).servedBytes;
       if(profileName===REGZA_BUFFERED_PROFILE||(settings.timeSeekProgramIds??[]).includes(id))durationSeconds=packetTime(index,index.packetCount);
     }else{
-      const summary=await cachedPcrSummary(p.filePath);
+      const summary=await cachedPcrSummary(p.filePath,st);
       if(profileName===REGZA_BUFFERED_PROFILE&&(!summary?.seekDuration||summary.discontinuities||summary.invalidIntervals)){
         const hint=pcrBackground.endpoint(p.filePath,st.size+':'+st.mtimeMs);
         durationSeconds=hint?.duration??previewFor(p)?.duration;
         if(hint)size=contentPacketLayout(mediaSize(st.size,profile),hint.bitrate*192/188).servedBytes;
         else try{
-          const clock=await browseClock(p.filePath,st.size);
-          const after=safeStat(p.filePath);
-          if(after?.size===st.size&&after.mtimeMs===st.mtimeMs){
-            durationSeconds=packetTime(clock,clock.packetCount);
-            size=contentPacketLayout(mediaSize(st.size,profile),clock.averageBitrate*192/188).servedBytes;
-            pcrBackground.rememberClock(p.filePath,st.size+':'+st.mtimeMs,durationSeconds,clock.averageBitrate);
+          const clock=await listingClock(p.filePath,st);
+          if(clock){
+            durationSeconds=clock.duration;
+            size=contentPacketLayout(mediaSize(st.size,profile),clock.bitrate*192/188).servedBytes;
           }
         }catch{ /* Keep the recording visible. Never invent a seek duration. */ }
       }
@@ -797,8 +813,20 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
         }
       }
       const libraryPage=browse&&!experimentalPage?await experimentalCatalog.libraryBrowse(browse,remote,baseUrl(),(start,count,metadata,objectId)=>browseDIDL(objectId??browse.objectId,start,count,ordered,baseUrl(),profile,metadata,resources,false)):undefined;
+      // Resolve paths once per Browse, including unpublished camera entries.
+      let byPath:Map<string,(typeof programs)[number]>|undefined;
+      const folderPrograms=()=>{
+        if(!byPath){
+          byPath=new Map();
+          for(const p of programs){
+            const key=path.resolve(p.filePath).toLowerCase();
+            if(!byPath.has(key))byPath.set(key,p);
+          }
+        }
+        return byPath;
+      };
       const folderPage=browse?await experimentalCatalog.folderBrowse(browse,await experimentalCatalog.client(req),baseUrl(),async file=>{
-        const p=programs.find(p=>path.resolve(p.filePath).toLowerCase()===path.resolve(file).toLowerCase());if(!p)return;
+        const p=folderPrograms().get(path.resolve(file).toLowerCase());if(!p)return;
         const camera=await experimentalCatalog.cameraResource(p,remote,baseUrl());
         if(!p.published&&!camera)return;
         let r=new Map<string,MediaResource>();
@@ -810,12 +838,12 @@ async function handler(req: IncomingMessage, res: ServerResponse) {
       },rows=>{
         // Keep physical folder aliases and non-recording entries in their original slots.
         if(!rows.some(r=>r.source_id?.startsWith('item:')))return rows;
-        const files=new Map(programs.filter(p=>p.published).map(p=>[path.resolve(p.filePath).toLowerCase(),p]));
+        const files=folderPrograms();
         const entries=rows.map(r=>r.source_id?.startsWith('item:')?files.get(path.resolve(r.source_path!).toLowerCase()):undefined);
-        const aliases=new Map(entries.flatMap((p,i)=>p?[[p,rows[i]] as const]:[]));
+        const aliases=new Map(entries.flatMap((p,i)=>p?.published?[[p,rows[i]] as const]:[]));
         const sorted=orderRows([...aliases.keys()],browse!.sort);
         let index=0;
-        return rows.map((r,i)=>entries[i]?aliases.get(sorted[index++])!:r);
+        return rows.map((r,i)=>entries[i]?.published?aliases.get(sorted[index++])!:r);
       }):undefined;
       const normalPage=picturePage??folderPage??libraryPage;
       let result = normalPage?experimentalBrowseSoap({...normalPage,updateId:(systemUpdateId+(normalPage.updateId??0))>>>0},systemUpdateId):experimentalPage ? experimentalBrowseSoap({...experimentalPage,updateId:(systemUpdateId+(experimentalPage.updateId??0))>>>0}, systemUpdateId) : soapResponse(action, programmeMetadata?payload.replace(/<ObjectID>[\s\S]*?<\/ObjectID>/,`<ObjectID>${programmeLegacyId(programmeMetadata)}</ObjectID>`):payload, baseUrl(), programs, profile, resources);

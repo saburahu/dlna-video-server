@@ -366,6 +366,7 @@
     "test/broadcast-fixture.ts",
     "test/broadcast-metadata.test.ts",
     "test/broadcast-rc-audit.test.ts",
+    "test/browse-legacy-clock.test.ts",
     "test/browse-sort.test.ts",
     "test/cadence-normalization.test.ts",
     "test/cadence-plan.test.ts",

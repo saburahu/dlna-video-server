@@ -12,8 +12,8 @@ let memoryBytes = 0;
 export function pcrIndexCacheStatus() { return { ...pcrCacheStatus(), memoryEntries: weights.size, estimatedMemoryBytes: memoryBytes, maxMemoryBytes: MAX_MEMORY_BYTES }; }
 const MAX_REASONABLE_GAP_SECONDS = 10;
 /** No queue joins, builds or full cache reads on a ContentDirectory request. */
-export async function cachedPcrSummary(filePath:string):Promise<PcrCacheSummary|undefined>{
- filePath=path.resolve(filePath);const stat=await fs.stat(filePath),key=`${stat.size}:${stat.mtimeMs}`,entry=cache.get(sourcePathKey(filePath));
+export async function cachedPcrSummary(filePath:string,observed?:{size:number;mtimeMs:number}):Promise<PcrCacheSummary|undefined>{
+ filePath=path.resolve(filePath);const stat=observed??await fs.stat(filePath),key=`${stat.size}:${stat.mtimeMs}`,entry=cache.get(sourcePathKey(filePath));
  if(entry?.key===key&&weights.has(sourcePathKey(filePath))){const index=await entry.value;return index?pcrSummary(index):undefined;}
  return readPcrSummary(filePath,key);
 }
