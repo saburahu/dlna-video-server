@@ -1,4 +1,4 @@
-import {inspectTsSource,type TsSourceClassification} from './ts-source-classification.js';
+import {inspectTsSource,needsBroadcastEvidence,type TsSourceClassification} from './ts-source-classification.js';
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
@@ -141,11 +141,13 @@ async function scanProgramInventory(log: (category: string, message: string, det
     const old = existing.get(sourcePathKey(filePath));
     // Previously registered recordings retain their ID and playback contract.
     const changed=!old||old.size!==stat.size||old.modified!==stat.mtime.toISOString();
-    const sourceClassification:TsSourceClassification|undefined=old&&!old.sourceClassification?undefined:changed?await inspectTsSource(filePath,{size:stat.size,mtimeMs:stat.mtimeMs}).catch(()=>({version:1 as const,kind:'unknown-ts' as const,reason:'source-prefix-read-failed',scope:'bounded-prefix' as const})):old?.sourceClassification;
+    const previous=old?.sourceClassification;
+    const retry=!changed && !old.published && (needsBroadcastEvidence(previous)||previous?.reason==='source-prefix-read-failed');
+    const sourceClassification:TsSourceClassification|undefined=old&&!old.sourceClassification?undefined:(changed||retry)?await inspectTsSource(filePath,{size:stat.size,mtimeMs:stat.mtimeMs},true).catch(()=>({version:1 as const,kind:'unknown-ts' as const,reason:'source-prefix-read-failed',scope:'bounded-prefix' as const})):old?.sourceClassification;
     const recording=!sourceClassification||sourceClassification.kind==='broadcast-ts'&&!sourceClassification.playbackIssue;
     if(recording)observed.push({file:filePath,stat});
     if(sourceClassification&&!recording)log('SOURCE_CLASSIFICATION',sourceClassification.playbackIssue??sourceClassification.reason,{file:filePath,...sourceClassification});
-    if (old && old.size === stat.size && old.modified === stat.mtime.toISOString()) {
+    if (old && !changed && !retry) {
       next.push(old); continue;
     }
     const base: Program = {
