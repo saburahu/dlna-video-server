@@ -17,7 +17,7 @@ export function validatePcrPolicy(input:unknown):PcrBackgroundPolicy{
  for(const k of ['readBytesPerSecond','settleMs','idleGraceMs','minFreeBytes','cleanupGraceMs','cleanupBatch'] as const)if(!Number.isSafeInteger(p[k])||p[k]<0)throw Error('Invalid '+k);
  if(p.readBytesPerSecond<65536||p.readBytesPerSecond>64*1024**2||p.cleanupBatch<1||p.cleanupBatch>20||p.maxDiskBytes!==null&&(!Number.isSafeInteger(p.maxDiskBytes)||p.maxDiskBytes<1))throw Error('Invalid PCR resource limit');return p;
 }
-export function createPcrBackground(data:string,folders:()=>string[],trace:(event:string,detail:unknown)=>void,deps:{now?:()=>number;free?:()=>Promise<number>;busy?:()=>boolean;metadata?:(source:string,options:{background:true;bytesPerSecond:number})=>Promise<void>}={}){
+export function createPcrBackground(data:string,folders:()=>string[],trace:(event:string,detail:unknown)=>void,deps:{now?:()=>number;free?:()=>Promise<number>;busy?:()=>boolean;preview?:(source:string,rate:number)=>Promise<void>;metadata?:(source:string,options:{background:true;bytesPerSecond:number})=>Promise<void>}={}){
  data=path.resolve(data);const cacheDir=path.join(data,'pcr-cache'),policyFile=path.join(data,'pcr-cache-policy.json'),now=deps.now??Date.now;
  let configuration:Promise<unknown>=Promise.resolve();let opening:Promise<void>|undefined;let db:DatabaseSync|undefined,policy={...DEFAULT_PCR_POLICY},timer:ReturnType<typeof setTimeout>|undefined,maintenance:Promise<void>|undefined,generation:Promise<void>|undefined;
  let closed=false,started=false,pending:RecordingInventory|undefined,lastMedia=now(),lastSpaceCheck=0,lastError:string|null=null,freeBytes:number|null=null,reason='starting',cleanupHold:string|null=null;
@@ -30,6 +30,7 @@ export function createPcrBackground(data:string,folders:()=>string[],trace:(even
    CREATE TABLE IF NOT EXISTS pcr_sources(path_key TEXT PRIMARY KEY,source TEXT NOT NULL,root TEXT NOT NULL,size INTEGER NOT NULL,mtime REAL NOT NULL,fingerprint TEXT NOT NULL,state TEXT NOT NULL,stable_since REAL NOT NULL,observations INTEGER NOT NULL,last_seen INTEGER NOT NULL,retry_at REAL NOT NULL DEFAULT 0,error TEXT,cache_name TEXT,cache_key TEXT,cache_bytes INTEGER NOT NULL DEFAULT 0,missing_since REAL,missing_count INTEGER NOT NULL DEFAULT 0);
    CREATE INDEX IF NOT EXISTS pcr_queue ON pcr_sources(state,retry_at,stable_since,path_key);
    CREATE TABLE IF NOT EXISTS pcr_roots(path_key TEXT PRIMARY KEY,source TEXT NOT NULL,identity TEXT,last_complete REAL,blocked TEXT);
+   CREATE TABLE IF NOT EXISTS endpoint_clocks(path_key TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,duration REAL NOT NULL,bitrate REAL NOT NULL);
    CREATE TABLE IF NOT EXISTS pcr_files(name TEXT PRIMARY KEY,bytes INTEGER NOT NULL,source_key TEXT,cache_key TEXT,valid INTEGER NOT NULL DEFAULT 0);
    UPDATE pcr_sources SET state='pending' WHERE state IN ('building','ready');`);
   const columns=new Set((db.prepare('PRAGMA table_info(pcr_sources)').all() as any[]).map(c=>c.name));
@@ -75,10 +76,12 @@ export function createPcrBackground(data:string,folders:()=>string[],trace:(even
     db!.prepare(`INSERT INTO pcr_sources(path_key,source,root,size,mtime,fingerprint,state,stable_since,observations,last_seen,cache_name) VALUES(?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(path_key) DO UPDATE SET root=excluded.root,size=excluded.size,mtime=excluded.mtime,fingerprint=excluded.fingerprint,state=excluded.state,stable_since=excluded.stable_since,observations=excluded.observations,last_seen=excluded.last_seen,missing_since=NULL,missing_count=0,retry_at=CASE WHEN pcr_sources.fingerprint=excluded.fingerprint THEN pcr_sources.retry_at ELSE 0 END,error=CASE WHEN pcr_sources.fingerprint=excluded.fingerprint THEN pcr_sources.error ELSE NULL END`)
      .run(key,old?.source??path.resolve(file),sourcePathKey(root),stat.size,stat.mtimeMs,fingerprint,changed||['missing','detached'].includes(old?.state)?'pending':old.state,changed?now():old.stable_since,changed?1:old.observations+1,serial,name);
+    if(changed)db!.prepare('DELETE FROM endpoint_clocks WHERE path_key=? AND fingerprint<>?').run(key,fingerprint);
     db!.prepare('UPDATE pcr_files SET source_key=? WHERE name=?').run(key,name);
     if(changed)db!.prepare('UPDATE pcr_sources SET metadata_state=NULL,metadata_retry_at=0,metadata_error=NULL,metadata_attempts=0 WHERE path_key=?').run(key);
    }
    for(const old of db!.prepare('SELECT * FROM pcr_sources WHERE last_seen<>?').all(serial) as any[]){
+    db!.prepare('DELETE FROM endpoint_clocks WHERE path_key=?').run(old.path_key);
     const current=roots.some(r=>sourcePathKey(r)===old.root),root=db!.prepare('SELECT blocked FROM pcr_roots WHERE path_key=?').get(old.root) as any;
     if(!current)db!.prepare("UPDATE pcr_sources SET state='detached',missing_count=0 WHERE path_key=?").run(old.path_key);
     else if(!root?.blocked)db!.prepare("UPDATE pcr_sources SET state='missing',missing_since=coalesce(missing_since,?),missing_count=missing_count+1 WHERE path_key=?").run(now(),old.path_key);
@@ -152,6 +155,23 @@ export function createPcrBackground(data:string,folders:()=>string[],trace:(even
   if(policy.paused){reason='paused';return;}
   if(now()-lastMedia<policy.idleGraceMs){reason='idle-grace';return;}
   if(await space()<policy.minFreeBytes+64*1024**2){reason='low-free-space';pcrWork.interrupt(reason);return;}
+  // Cover the inventory with bounded listing probes before any multi-GB jobs.
+  if(deps.preview&&!generation){
+   db!.exec('CREATE TEMP TABLE IF NOT EXISTS previews (path_key TEXT PRIMARY KEY, fingerprint TEXT)');
+   const next=db!.prepare(`SELECT s.* FROM pcr_sources s JOIN pcr_roots r ON r.path_key=s.root
+    LEFT JOIN previews v ON v.path_key=s.path_key AND v.fingerprint=s.fingerprint
+    WHERE v.path_key IS NULL AND r.blocked IS NULL AND s.state IN ('pending','failed','ready')
+    AND s.size>4194304 AND s.mtime<=? ORDER BY s.mtime DESC LIMIT 1`).get(now()-policy.settleMs) as any;
+   if(next){
+    reason='listing';
+    generation=(async()=>{
+     try{await deps.preview!(next.source,policy.readBytesPerSecond);}
+     catch(e){if(e instanceof PcrDeferred)return;trace('PCR_PREVIEW_FAILED',{error:String(e)});}
+     db!.prepare('INSERT OR REPLACE INTO previews VALUES (?,?)').run(next.path_key,next.fingerprint);
+    })().finally(()=>{generation=undefined;});
+    return;
+   }
+  }
   await cleanup();
   if(policy.maxDiskBytes!==null&&Number((db!.prepare('SELECT coalesce(sum(bytes),0) bytes FROM pcr_files').get() as any).bytes)>=policy.maxDiskBytes){reason='capacity-limit';return;}
   if(generation){reason='generating';return;}
@@ -170,8 +190,21 @@ export function createPcrBackground(data:string,folders:()=>string[],trace:(even
   }reason='generating';generation=generate(row).finally(()=>{generation=undefined;});
  }
  function run(){if(maintenance)return maintenance;maintenance=cycle().catch(e=>{lastError=String(e);reason='error';trace('PCR_BACKGROUND_ERROR',{error:String(e)});}).finally(()=>{maintenance=undefined;});return maintenance;}
- async function tick(){await run();if(!closed){timer=setTimeout(tick,1000);timer.unref();}}
+ async function tick(){await run();if(!closed){timer=setTimeout(tick,reason==='listing'?100:1000);timer.unref();}}
  return {
+  // A Browse hint only. No verified index, programme or event can be
+  // constructed from this row. Failure to persist must not affect playback.
+  rememberClock(source:string,key:string,duration:number,bitrate:number){
+   try{db?.prepare('INSERT OR REPLACE INTO endpoint_clocks VALUES (?,?,?,?)').run(sourcePathKey(source),key,duration,bitrate);}
+   catch(e){lastError=String(e);}
+  },
+  endpoint(source:string,key:string){
+   try{
+    const row=db?.prepare('SELECT duration,bitrate FROM endpoint_clocks WHERE path_key=? AND fingerprint=?').get(sourcePathKey(source),key) as {duration:number;bitrate:number}|undefined;
+    if(row&&Number.isFinite(row.duration)&&row.duration>0&&Number.isFinite(row.bitrate)&&row.bitrate>0)return row;
+   }catch(e){lastError=String(e);}
+   return undefined;
+  },
   /** Cache refresh remains read-only w.r.t. TS; only enqueue invalidated cache rows. */
   async recheckMetadata(sources:string[]){await open();if(closed)return;db!.exec('BEGIN');try{for(const source of sources)db!.prepare("UPDATE pcr_sources SET metadata_state='pending',metadata_retry_at=0,metadata_attempts=0 WHERE path_key=? AND state IN ('ready','unsupported')").run(sourcePathKey(source));db!.exec('COMMIT');}catch(e){db!.exec('ROLLBACK');throw e;}},
   accept(snapshot:RecordingInventory){pending=snapshot;},

@@ -1,3 +1,6 @@
+import {listingChanged} from './store.js';
+import {publishPreview,previewFor,summarizeEit} from './recording-metadata.js';
+import {recordingClock,refine,rollingSource,smallRecording} from './rolling-pcr.js';
 import {createProgrammeProjection,programmeEnabled,parseProgrammeId,programmeLegacyId,programmeSlice,programmePlan} from './recording-programme.js';
 import {PRODUCT_VERSION} from './product-version.js';
 import { createReadStream, promises as fs } from "node:fs";
@@ -57,6 +60,22 @@ const recordingMetadataCache=new RecordingMetadataCache();
 const programmeProjection:ReturnType<typeof createProgrammeProjection>=createProgrammeProjection(programmeEnabled(),{programs:()=>programs,metadata:source=>recordingMetadataCache.lookup(source),index:cachedPcrIndex,requestWarm:async(source:string):Promise<void>=>{await pcrBackground.recheckMetadata([source]);}});
 const pcrBackground=createPcrBackground(path.resolve(process.env.PT3_DATA_DIR||'data'),()=>settings.folders,(event,detail)=>{log('PCR_BACKGROUND',event,detail);if(event==='PCR_BACKGROUND_COMPLETE'||event==='PCR_CACHE_CLEANED')programmeProjection.invalidate((detail as {source?:string}).source);},{
  busy:()=>experimentalCatalog.jitStatus().some(s=>s.active||s.executors),
+ async preview(source,rate){
+  if((await recordingMetadataCache.lookup(source)).state==='confirmed')return;
+  const scan=await (await import('./eit-scanner.js')).previewRecording(source,rate);
+  const st=await fs.stat(source);
+  if(st.size!==scan.sourceFingerprint.size||st.mtimeMs!==scan.sourceFingerprint.mtimeMs)throw new PcrDeferred('source-changed');
+  if(!scan.durationSeconds)return;
+  const primary=scan.selection?.primary;
+  const dominant=scan.scopeConsistent&&scan.patServices.length===1&&scan.serviceId===primary?.serviceId&&
+    scan.selection?.reason==='recording-overlap'&&scan.recordingStartTimeMs!==null&&
+    (primary?.overlapSeconds??0)>scan.durationSeconds/2;
+  const station=scan.scopeConsistent&&scan.patServices.length===1?
+    scan.services.find(v=>v.serviceId===scan.serviceId&&v.transportStreamId===scan.transportStreamId&&!v.textSuspect)?.name:undefined;
+  publishPreview(source,{station,size:st.size,modified:st.mtime.toISOString(),duration:scan.durationSeconds,
+    title:dominant?summarizeEit(scan).title:undefined});
+  listingChanged();
+ },
  async metadata(source,options){const before=await fs.stat(source),previous=await recordingMetadataCache.lookup(source),result=await recordingMetadataCache.analyze(source,previous.state==='error',options);
   const after=await fs.stat(source);if(before.size!==after.size||before.mtimeMs!==after.mtimeMs)throw new PcrDeferred('source-changed');
   const changed=applyRecordingMetadata(source,result.metadata,before.size,before.mtime);
@@ -146,8 +165,13 @@ async function contentPacketResources(ids: string[], profileName = settings.prof
       size=contentPacketLayout(mediaSize(st.size,profile),index.averageBitrate*192/188).servedBytes;
       if(profileName===REGZA_BUFFERED_PROFILE||(settings.timeSeekProgramIds??[]).includes(id))durationSeconds=packetTime(index,index.packetCount);
     }else{
+      if(profileName===REGZA_BUFFERED_PROFILE){
+        const hint=pcrBackground.endpoint(p.filePath,st.size+':'+st.mtimeMs);
+        durationSeconds=hint?.duration??previewFor(p)?.duration;
+        if(hint)size=contentPacketLayout(mediaSize(st.size,profile),hint.bitrate*192/188).servedBytes;
+      }
       const summary=await cachedPcrSummary(p.filePath);
-      if(summary){
+      if(summary && !(profileName===REGZA_BUFFERED_PROFILE&&(summary.discontinuities||summary.invalidIntervals))){
         if(summary.packetCount!==Math.floor(st.size/188)||((profileName===REGZA_BUFFERED_PROFILE||(settings.timeSeekProgramIds??[]).includes(id))&&(summary.discontinuities||summary.invalidIntervals)))throw new Error('Content Packet公開対象の連続188バイトTS条件外');
         size=contentPacketLayout(mediaSize(st.size,profile),summary.averageBitrate*192/188).servedBytes;
         if(profileName===REGZA_BUFFERED_PROFILE||(settings.timeSeekProgramIds??[]).includes(id))durationSeconds=summary.seekDuration;
@@ -166,7 +190,8 @@ async function serveMedia(req: IncomingMessage, res: ServerResponse, id: string,
   const p = programs.find(x => x.id === id && x.published);
   if (!p) return sendJson(res, 404, { error: "番組が見つかりません" });
   if(!await sourceContained(p.filePath,settings.folders))return sendJson(res,403,{error:'Source outside registered recording roots'});
-  const releasePcr=pcrWork.reserve(p.filePath);res.once('close',releasePcr);res.once('finish',releasePcr);
+  // A rolling request must not compete with a full scan of its own file.
+  const releasePcr=pcrWork.reserve(settings.profile===REGZA_BUFFERED_PROFILE&&!programmeRevision?undefined:p.filePath);res.once('close',releasePcr);res.once('finish',releasePcr);
   const st = safeStat(p.filePath);
   if (!st?.isFile()) return sendJson(res, 404, { error: "ファイルがありません" });
   let profile = profiles[settings.profile] || profiles.standard;
@@ -182,12 +207,24 @@ async function serveMedia(req: IncomingMessage, res: ServerResponse, id: string,
     ts = { error: String(e) };
   }
   const convertTo192 = profile.packetization === "tts-192" && "packetSize" in ts && ts.packetSize === 188;
+  let rolling=false;
+  const recovery={bridges:0};
   let pcrIndex = null;
   let pcrIndexElapsedMs = 0;
   if ((convertTo192 || profile.pacing) && "pcrPid" in ts && ts.pcrPid !== null) {
     const indexStarted = Date.now();
     try {
-      pcrIndex = await buildPcrIndex(p.filePath);
+      if(profile.name===REGZA_BUFFERED_PROFILE && convertTo192 && !programmeRevision && ts.syncOffset===0){
+        const saved=st.size<=smallRecording?await buildPcrIndex(p.filePath):
+          await cachedPcrIndex(p.filePath,st.size+':'+st.mtimeMs);
+        if(saved&&!saved.discontinuities&&!saved.invalidIntervals)pcrIndex=saved;
+        else {
+          pcrIndex=await recordingClock(p.filePath,st.size,ts.pcrPid);
+          rolling=true;
+          pcrBackground.rememberClock(p.filePath,st.size+':'+st.mtimeMs,
+            packetTime(pcrIndex,pcrIndex.packetCount),pcrIndex.averageBitrate);
+        }
+      }else pcrIndex = await buildPcrIndex(p.filePath);
       pcrIndexElapsedMs = Date.now() - indexStarted;
     } catch (e) {
       log("PCR_INDEX", `索引作成失敗 ${p.title}`, String(e), req);
@@ -254,6 +291,7 @@ async function serveMedia(req: IncomingMessage, res: ServerResponse, id: string,
       if(programme)timeSlice=programmeSlice(pcrIndex!,programme,typeof header==='string'?header:undefined);
       else if (header !== undefined) {
         if (typeof header !== 'string') throw new RangeError('Invalid TimeSeekRange');
+        if(rolling)await refine(p.filePath,pcrIndex!,contentPacket!.blockBytes,header,()=>req.aborted||res.destroyed);
         timeSlice = timeSeekSlice(pcrIndex!, contentPacket!.blockBytes, header);
       }
     } catch (error) {
@@ -317,7 +355,7 @@ async function serveMedia(req: IncomingMessage, res: ServerResponse, id: string,
     pacingLeadMs,
     pacingDurationSeconds: pacingDuration,
     wholeFileBitsPerSecond: pacingBitrate,
-    bitrateSource: pcrIndex ? "whole-file-pcr" : "metadata-fallback",
+    bitrateSource: rolling?'endpoint-pcr':pcrIndex ? "whole-file-pcr" : "metadata-fallback",
     sourceBitsPerSecond: sourceBitrate,
     pacing: paced ? "realtime" : "unlimited",
     pcrIndex: pcrIndex ? { sampleCount: pcrIndex.points.length, durationSeconds: pcrIndex.durationSeconds,
@@ -335,7 +373,7 @@ async function serveMedia(req: IncomingMessage, res: ServerResponse, id: string,
     ts,
     conversion: convertTo192 ? {
       mode: pcrIndex
-        ? `188-to-192-full-pcr-index-interpolated-ats${paced ? "-realtime-paced" : ""}`
+        ? `188-to-192-${rolling?"rolling":"full"}-pcr-index-interpolated-ats${paced ? "-realtime-paced" : ""}`
         : `188-to-192-average-bitrate-fallback${paced ? "-realtime-paced" : ""}`,
       sourceBitrate: Math.round(sourceBitrate),
       outputBitrate: paced ? Math.round(targetBitsPerSecond) : null,
@@ -410,7 +448,9 @@ async function serveMedia(req: IncomingMessage, res: ServerResponse, id: string,
       const converter = new Tts192Transform(firstPacket, bitrate, contentPacket ? 0 : start - firstPacket * 192, contentPacket ? timeSlice?.payloadBytes ?? payloadSize : expectedBytes,
         pcrIndex, profile);
       if (contentPacket) {
-        await pipeline(createReadStream(p.filePath, { start: sourceStart, end: sourceEnd }), converter,
+        const input=rolling?rollingSource(p.filePath,pcrIndex!,firstPacket,lastPacket+1,recovery):
+          createReadStream(p.filePath, { start: sourceStart, end: sourceEnd });
+        await pipeline(input, converter,
           new ContentPacketTransform(timeSlice?.payloadBytes ?? payloadSize, contentPacket.blockBytes), pacer!, counter, res);
       } else if (pacer) {
         await pipeline(createReadStream(p.filePath, { start: sourceStart, end: sourceEnd }), converter, pacer, counter, res);
@@ -423,7 +463,7 @@ async function serveMedia(req: IncomingMessage, res: ServerResponse, id: string,
       else await pipeline(source, counter, res);
     }
     log("HTTP_MEDIA_END", `送信完了 ${p.title}`, {
-      outcome: "completed", sentBytes, expectedBytes, elapsedMs: Date.now() - started,
+      outcome: "completed", rolling, clockBridges:recovery.bridges, sentBytes, expectedBytes, elapsedMs: Date.now() - started,
       connectionElapsedMs: Date.now() - requestStarted,
       averageBitsPerSecond: sentBytes * 8 * 1000 / Math.max(1, Date.now() - started),
       targetBitsPerSecond: paced ? targetBitsPerSecond : null,

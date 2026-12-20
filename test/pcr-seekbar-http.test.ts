@@ -22,7 +22,12 @@ test('cold TS normal GET/HEAD supplies full TimeSeek duration; cached cold URL s
  assert.equal((await fetch(base+'/api/status').then(r=>r.json())).pcrCache.builds,0);
  const oldPath=new URL(/<res\b[^>]*>([^<]+)<\/res>/.exec(cold)![1].replaceAll('&amp;','&'));const route=oldPath.pathname+oldPath.search;
  const get=await fetch(base+route);assert.equal(get.status,200);const body=Buffer.from(await get.arrayBuffer());
- const names=await fs.readdir(path.join(data,'pcr-cache')),record=JSON.parse(await fs.readFile(path.join(data,'pcr-cache',names[0]),'utf8')),index=JSON.parse(record.data),duration=packetTime(index,index.packetCount),total=body.length;
+ // Independent oracle: this fixture emits exactly 5000 packets/sec.
+ assert.equal((await fetch(base+'/api/status').then(r=>r.json())).pcrCache.builds,0);
+ const index={pid:256,packetCount:15013,firstPacket:2,lastPacket:15012,averageBitrate:5000*188*8,
+  discontinuities:0,invalidIntervals:0,durationSeconds:15010/5000,
+  points:[2,15012].map(packet=>({packet,pcr:packet*5400,unwrappedPcr:packet*5400,discontinuityBefore:false}))};
+ const duration=packetTime(index,index.packetCount),total=body.length;
  const full=`npt=0.000-${formatNpt(duration)}/${formatNpt(duration)} bytes=0-${total-1}/${total}`;
  assert.equal(get.headers.get('timeseekrange.dlna.org'),full);assert.equal(get.headers.get('availableSeekRange.dlna.org'),`1 npt=0.000-${formatNpt(duration)}`);assert.equal(Number(get.headers.get('content-length')),total);
  const raw:Buffer[]=[];for(let o=0;o<body.length;){const n=body.readUInt32BE(o+10);for(let j=o+14;j<o+14+n;j+=192)raw.push(body.subarray(j+4,j+192));o+=14+n;}assert.deepEqual(Buffer.concat(raw),source,'transport contains original TS packets without modification');

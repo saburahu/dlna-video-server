@@ -3,7 +3,7 @@ import dgram from "node:dgram";
 import { escapeXml, formatDuration, mediaSize, Profile, protocolInfo } from "./core.js";
 import { Program, settings, systemUpdateId } from "./store.js";
 
-import { metadataDisplay } from "./recording-metadata.js";
+import { metadataDisplay,previewFor } from "./recording-metadata.js";
 
 export const CD_SERVICE = "urn:schemas-upnp-org:service:ContentDirectory:1";
 export const CM_SERVICE = "urn:schemas-upnp-org:service:ConnectionManager:1";
@@ -163,6 +163,7 @@ export function browsePrograms(objectId: string, start: number, count: number, a
 }
 function item(p: Program, baseUrl: string, profile: Profile, resource?: MediaResource) {
   const display = metadataDisplay(p);
+  const station=p.station||previewFor(p)?.station;
   const channel=display.channelInfo;
   const broadcast=channel?`<arib:objectType>${escapeXml(channel.objectType!)}</arib:objectType>${channel.channelNr!==undefined?`<upnp:channelNr>${channel.channelNr}</upnp:channelNr>`:""}`:"";
   const arib=channel?` xmlns:arib="urn:schemas-arib-or-jp:elements-1-0/"`:"";
@@ -174,7 +175,7 @@ function item(p: Program, baseUrl: string, profile: Profile, resource?: MediaRes
   const duration=resource?.durationSeconds??p.duration;
   const preciseMs=resource?.durationSeconds===undefined?undefined:Math.round(resource.durationSeconds*1000);
   const durationText=preciseMs===undefined?formatDuration(duration):formatDuration(preciseMs/1000).replace(/\.000$/,'.'+String(preciseMs%1000).padStart(3,'0'));
-  return `<item id="item:${p.id}" parentID="all" restricted="1"${arib}><dc:title>${escapeXml(display.title)}</dc:title><upnp:class>${resource?.protocol?'object.item.videoItem':profile.itemClass}</upnp:class>${display.date?`<dc:date>${escapeXml(display.date)}</dc:date>`:''}${schedule}${broadcast}${display.description ? `<dc:description>${escapeXml(display.description)}</dc:description>` : ""}${display.genre ? `<upnp:genre>${escapeXml(display.genre)}</upnp:genre>` : ""}${p.station ? `<upnp:channelName>${escapeXml(p.station)}</upnp:channelName>` : ""}<res protocolInfo="${escapeXml(resource?.protocol??protocolInfo(profile))}"${size!==undefined?` size="${size}"`:''}${duration ? ` duration="${durationText}"` : ""}>${escapeXml(url)}</res></item>`;
+  return `<item id="item:${p.id}" parentID="all" restricted="1"${arib}><dc:title>${escapeXml(display.title)}</dc:title><upnp:class>${resource?.protocol?'object.item.videoItem':profile.itemClass}</upnp:class>${display.date?`<dc:date>${escapeXml(display.date)}</dc:date>`:''}${schedule}${broadcast}${display.description ? `<dc:description>${escapeXml(display.description)}</dc:description>` : ""}${display.genre ? `<upnp:genre>${escapeXml(display.genre)}</upnp:genre>` : ""}${station ? `<upnp:channelName>${escapeXml(station)}</upnp:channelName>` : ""}<res protocolInfo="${escapeXml(resource?.protocol??protocolInfo(profile))}"${size!==undefined?` size="${size}"`:''}${duration ? ` duration="${durationText}"` : ""}>${escapeXml(url)}</res></item>`;
 }
 export function browseDIDL(objectId: string, start: number, count: number, all: Program[], baseUrl: string, profile: Profile, metadata = false, resources: ReadonlyMap<string, MediaResource> = new Map(), virtualize=true): {didl:string;numberReturned:number;total:number;position?:number} {
   if(virtualize){const projection=new VirtualChildren('all',0,all.filter(p=>p.published).length),parsed=parseVirtual(objectId);

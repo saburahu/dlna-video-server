@@ -38,17 +38,17 @@ export function packetTime(index: PcrIndex, packet: number): number {
   const origin = first.unwrappedPcr - first.packet * (second.unwrappedPcr - first.unwrappedPcr) / (second.packet - first.packet);
   return (ticks - origin) / 27_000_000;
 }
-export function timeSeekSlice(index: PcrIndex, blockBytes: number, header: string) {
-  const duration = packetTime(index, index.packetCount);
-  const requested = parseTimeSeek(header, duration), packetsPerBlock = blockBytes / 192;
-  function packetAt(seconds: number) {
+export function packetAt(index:PcrIndex,seconds: number) {
     let low = 0, high = index.packetCount;
     while (low < high) { const mid = Math.floor((low + high + 1) / 2); if (packetTime(index, mid) <= seconds) low = mid; else high = mid - 1; }
     return low;
   }
-  const firstPacket = Math.floor(packetAt(requested.start) / packetsPerBlock) * packetsPerBlock;
+export function timeSeekSlice(index: PcrIndex, blockBytes: number, header: string) {
+  const duration = packetTime(index, index.packetCount);
+  const requested = parseTimeSeek(header, duration), packetsPerBlock = blockBytes / 192;
+  const firstPacket = Math.floor(packetAt(index,requested.start) / packetsPerBlock) * packetsPerBlock;
   const endPacket = Math.min(index.packetCount, Math.max(firstPacket + packetsPerBlock,
-    Math.ceil((packetAt(requested.end) + (requested.end < duration ? 1 : 0)) / packetsPerBlock) * packetsPerBlock));
+    Math.ceil((packetAt(index,requested.end) + (requested.end < duration ? 1 : 0)) / packetsPerBlock) * packetsPerBlock));
   const payloadBytes = (endPacket - firstPacket) * 192;
   const startByte = firstPacket * 192 + firstPacket / packetsPerBlock * 14;
   const wireBytes = payloadBytes + Math.ceil(payloadBytes / blockBytes) * 14;

@@ -12,7 +12,7 @@ import { buildPcrIndex } from '../src/pcr-index.js';
 import { Tts192Transform } from '../src/tts.js';
 import { profiles } from '../src/core.js';
 
-test('実HTTP: 可変PCRの188/192/包み区間時計、Range/時間シーク、切断、既定維持', { timeout: 90_000 }, async t => {
+test('実HTTP: 可変PCRの188/192/包み区間時計、Range/時間シーク、切断、既定維持', { timeout: 135_000 }, async t => {
   const dir = await fs.mkdtemp(path.join(tmpdir(), 'pt3-local-pcr-'));
   const data = path.join(dir, 'data'), media = path.join(dir, 'media');
   await fs.mkdir(data); await fs.mkdir(media);
@@ -24,8 +24,12 @@ test('実HTTP: 可変PCRの188/192/包み区間時計、Range/時間シーク、
   const native = Buffer.concat(parts), nativePath = path.join(media, 'native.m2ts'); await fs.writeFile(nativePath, native);
   const discontinuous = Buffer.from(source); discontinuous[20_000 * 188 + 5] |= 0x80;
   const badPath = path.join(media, 'discontinuous.ts'); await fs.writeFile(badPath, discontinuous);
+  const damaged=Buffer.from(source);
+  damaged[20000*188+6]^=0x40;
+  const cold=path.join(media,'cold.ts'),fault=path.join(media,'jump.ts');
+  await fs.writeFile(cold,source);await fs.writeFile(fault,damaged);
   const catalog = [];
-  for (const [id, file] of [['abcdef', sourcePath], ['abcdef12', nativePath], ['abcdef34', badPath]]) {
+  for (const [id, file] of [['abcdef', sourcePath], ['abcdef12', nativePath], ['abcdef34', badPath],['abcde111',cold],['abcde222',fault]]) {
     const st = await fs.stat(file); catalog.push({ id, filePath: file, title: id, size: st.size, modified: st.mtime.toISOString(), duration: 1, published: true, analysis: 'ok' });
   }
   await fs.writeFile(path.join(data, 'programs.json'), JSON.stringify(catalog));
@@ -34,7 +38,7 @@ test('実HTTP: 可変PCRの188/192/包み区間時計、Range/時間シーク、
   async function stop() { if (child && child.exitCode === null) { const ended = once(child, 'exit'); child.kill(); await ended; } child = undefined; }
   t.after(async () => { await stop(); await fs.rm(dir, { recursive: true, force: true }); });
   async function start() {
-    child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { cwd: process.cwd(), env: { ...process.env, PT3_DATA_DIR: data, PT3_LOG_DIR: path.join(dir, 'logs'), PT3_DISABLE_SSDP: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { cwd: process.cwd(), env: { ...process.env, PT3_DATA_DIR: data, PT3_LOG_DIR: path.join(dir, 'logs'), PT3_DISABLE_SSDP: '1', PT3_PCR_BACKGROUND_DISABLED:'1', PT3_BIND_LOOPBACK:'1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     return await new Promise<string>((resolve, reject) => {
       let output = ''; const timer = setTimeout(() => reject(new Error(output)), 15000);
       child!.once('error', e => { clearTimeout(timer); reject(e); }); child!.once('exit', code => { clearTimeout(timer); reject(new Error(`${code}: ${output}`)); });
@@ -106,14 +110,14 @@ test('実HTTP: 可変PCRの188/192/包み区間時計、Range/時間シーク、
   const experiment=await receive(wrapped+'&pacing=pcr&pcrLeadMs=1100');
   const seekExperiment=await receive(wrapped+'&pacing=pcr&pcrLeadMs=1100',{'TimeSeekRange.dlna.org':'npt=4-6'});
   await api('/api/settings',{profile:'regza-zp2-buffered',contentPacketProgramIds:[],timeSeekProgramIds:[],pcrPacingProgramIds:[]});
-  const catalogue=await fetch(url+'/upnp/control/content-directory',{method:'POST',headers:{soapaction:'"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"'},body:'<ObjectID>all</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><StartingIndex>0</StartingIndex><RequestedCount>3</RequestedCount>'});
+  const catalogue=await fetch(url+'/upnp/control/content-directory',{method:'POST',headers:{soapaction:'"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"'},body:'<ObjectID>all</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><StartingIndex>0</StartingIndex><RequestedCount>5</RequestedCount>'});
   const catalogueText=await catalogue.text();assert.equal(catalogue.status,200);
   const didl=catalogueText.match(/<Result>([\s\S]*?)<\/Result>/)![1].replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&amp;/g,'&');
   const published=didl.match(/<item id="item:abcdef"[\s\S]*?<res[^>]*>([^<]+)<\/res>/)![1].replace(/&amp;/g,'&');
   assert.ok(!published.includes('pacing=')&&!published.includes('pcrLeadMs='));
   assert.ok(didl.includes('DLNA.ORG_OP=10'));
   const badItem=didl.match(/<item id="item:abcdef34"[\s\S]*?<\/item>/)?.[0];
-  assert.ok(badItem);assert.ok(!badItem.includes('<res'));
+  assert.ok(badItem);assert.ok(badItem.includes('<res'));
   const normalRoute=new URL(published).pathname+new URL(published).search;
   const normal=await receive(normalRoute,{},halfWire);
   assert.deepEqual(normal.body,experiment.body);
@@ -125,5 +129,16 @@ test('実HTTP: 可変PCRの188/192/包み区間時計、Range/時間シーク、
   assert.ok(Math.abs(seekNormal.elapsedMs-Math.max(0,(Number(seekNpt[2])-Number(seekNpt[1]))*1000-1100))<400);
   const normalLog=(await api('/api/logs')).findLast((l:any)=>l.category==='HTTP_MEDIA');
   assert.equal(normalLog.detail.pacingMode,'local-pcr');assert.equal(normalLog.detail.pacingLeadMs,1100);assert.equal(normalLog.detail.conversion.atsCounterBits,32);
-  const unavailableNormal=await fetch(url+'/media/abcdef34');assert.equal(unavailableNormal.status,422);await unavailableNormal.json();
+  const coldRoute='/media/abcde111';
+  const builds=(await api('/api/status')).pcrCache.builds;
+  const coldSeek=await receive(coldRoute,{'TimeSeekRange.dlna.org':'npt=4-6'});
+  assert.deepEqual(coldSeek.body,seekExperiment.body);
+  const coldFull=await receive(coldRoute);
+  assert.deepEqual(coldFull.body,experiment.body);
+  const jump=await receive('/media/abcde222');
+  assert.equal(jump.body.length,coldFull.body.length);
+  assert.equal((await api('/api/status')).pcrCache.builds,builds);
+  assert.ok((await api('/api/logs')).some((l:any)=>l.category==='HTTP_MEDIA_END'&&l.detail?.clockBridges>0));
+  const recovered=await receive('/media/abcdef34',{'TimeSeekRange.dlna.org':'npt=1.8-2.4'});
+  assert.ok(recovered.body.length>0);
 });

@@ -17,20 +17,29 @@ export interface EitScanOptions {
   maxBytes?: number; startByte?: number; eitPids?: number[]; maxObservations?: number;
   background?:boolean;bytesPerSecond?:number;
 }
+// Prefix-only listing observations never enter the verified EIT/PCR caches.
+export async function previewRecording(file:string,rate:number){
+ const st=await fs.stat(file);
+ return pcrWork.run({source:file,key:'preview:'+st.size+':'+st.mtimeMs,background:true,yieldToMedia:true,bytesPerSecond:rate},
+  control=>scan(file,{maxBytes:4*1024**2},control,undefined,st,true));
+}
 export async function scanRecordingEit(filePath: string, options: EitScanOptions = {}) {
   if(!options.background)return scan(filePath,options);
   const st=await fs.stat(filePath),index=await buildPcrIndex(filePath,{background:true,bytesPerSecond:options.bytesPerSecond});
   return pcrWork.run({source:filePath,key:`eit:${st.size}:${st.mtimeMs}`,background:true,yieldToMedia:true,bytesPerSecond:options.bytesPerSecond},control=>scan(filePath,options,control,index,st));
 }
-async function scan(filePath:string,options:EitScanOptions,control?:PcrWorkControl,preparedIndex?:PcrIndex|null,preparedSource?:{size:number;mtimeMs:number}){
+async function scan(filePath:string,options:EitScanOptions,control?:PcrWorkControl,preparedIndex?:PcrIndex|null,preparedSource?:{size:number;mtimeMs:number},preview=false){
   const before=await fs.stat(filePath),started=performance.now();
   if(preparedSource&&(before.size!==preparedSource.size||before.mtimeMs!==preparedSource.mtimeMs))throw new PcrDeferred('source-changed');
   control?.check();
   const handle=await fs.open(filePath,'r');let initial:Buffer;
-  try{initial=Buffer.alloc(Math.min(before.size,8*1024*1024));let filled=0;while(filled<initial.length){control?.check();const r=await handle.read(initial,filled,Math.min(initial.length-filled,control?256*1024:initial.length),filled);if(!r.bytesRead)break;filled+=r.bytesRead;await control?.charge(r.bytesRead,'metadata-prefix');}initial=initial.subarray(0,filled);}finally{await handle.close();}
+  try{initial=Buffer.alloc(Math.min(before.size,preview?512*1024:8*1024*1024));let filled=0;while(filled<initial.length){control?.check();const r=await handle.read(initial,filled,Math.min(initial.length-filled,control?256*1024:initial.length),filled);if(!r.bytesRead)break;filled+=r.bytesRead;await control?.charge(r.bytesRead,'metadata-prefix');}initial=initial.subarray(0,filled);}finally{await handle.close();}
   const inspection=inspectTs(initial);
   if(!inspection.packetSize || inspection.syncOffset===null)throw new Error('No supported TS packet sync');
-  const indexStarted=performance.now(),index=preparedIndex===undefined?await buildPcrIndex(filePath):preparedIndex,indexMs=performance.now()-indexStarted;
+  const indexStarted=performance.now(),index=preview?
+    inspection.packetSize===188&&inspection.syncOffset===0&&inspection.pcrPid!==null?
+     await (await import('./rolling-pcr.js')).recordingClock(filePath,before.size,inspection.pcrPid):null
+    :preparedIndex===undefined?await buildPcrIndex(filePath):preparedIndex,indexMs=performance.now()-indexStarted;
   const clockValid=!!index && !index.discontinuities && !index.invalidIntervals;
   const seconds=(packet:number)=>clockValid?packetTime(index!,packet):null;
   const observations:EitObservation[]=[],anchors:{packet:number;startTimeMs:number}[]=[];
@@ -119,7 +128,7 @@ async function scan(filePath:string,options:EitScanOptions,control?:PcrWorkContr
   for(const o of observations)if(recordingStartTimeMs!==undefined)o.observedTimeMs=recordingStartTimeMs+o.recordingSeconds*1000;
   const serviceId=options.serviceId??options.reservation?.serviceId??(pat.size===1?[...pat.keys()][0]:undefined);
   const selection=duration===null?null:selectRecordingEvent(observations,{durationSeconds:duration,startTimeMs:recordingStartTimeMs,serviceId,transportStreamId:patTsid},options.reservation);
-  const complete=firstPacket===0&&limit===before.size;
+  const complete=!preview&&firstPacket===0&&limit===before.size;
   const range=recordingRange(timeAnchors,complete&&scopeConsistent&&pat.size===1?duration:null,Math.max(index?.discontinuities??0,index?.invalidIntervals??0));
   if(selection && (!complete || recordingStartTimeMs===undefined))selection.provisional=true;
   const after=await fs.stat(filePath);

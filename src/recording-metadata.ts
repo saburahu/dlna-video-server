@@ -76,7 +76,17 @@ function broadcastDidlTime(value:string){
  if(!Number.isFinite(local.getTime())||local.getUTCFullYear()<0||local.getUTCFullYear()>9999)return value;
  return local.toISOString().replace(/Z$/,'+09:00');
 }
-export function metadataDisplay(p: {title: string; modified: string; genre?: string; metadata?: unknown}) {
+type Preview={size:number;modified:string;duration:number;title?:string;station?:string};
+const previews=new Map<string,Preview>();
+export function publishPreview(file:string,value:Preview){
+ if(previews.size>=20000)previews.delete(previews.keys().next().value!);
+ previews.set(file,value);
+}
+export function previewFor(p:{filePath?:string;size?:number;modified:string}){
+ const entry=p.filePath?previews.get(p.filePath):undefined;
+ return entry&&entry.size===p.size&&entry.modified===p.modified?entry:undefined;
+}
+export function metadataDisplay(p: {filePath?:string;size?:number;title: string; modified: string; genre?: string; metadata?: unknown}) {
   const valid=validMetadata(p.metadata)?p.metadata:undefined;
   const m = valid?.state === 'confirmed' ? valid : undefined;
   const end=m?.startTime&&m.durationSeconds!==undefined?Date.parse(m.startTime)+m.durationSeconds*1000:NaN;
@@ -86,7 +96,7 @@ export function metadataDisplay(p: {title: string; modified: string; genre?: str
   const origin=m?.recordingOrigin?.state==='estimated'?m.recordingOrigin.startTime:m?.recordingRange?.state==='consistent'?m.recordingRange.startTime:undefined;
   const jst=(s:string)=>{const d=new Date(Date.parse(s)+9*3600000);return Number.isFinite(d.getTime())?d.toISOString().slice(0,19).replace('T',' ')+' JST':s;};
   const recording=range?.state==='consistent'?`録画範囲（TOT/PCR推定・TS輸送時刻、絶対精度未校正）: ${jst(range.startTime!)} ～ ${jst(range.endTime!)}。時刻分解能の目安1秒。`:'';
-  return { title: m?.title?.trim() || p.title, description: [m?.description,recording].filter(Boolean).join('\n'), date: origin ? broadcastDidlTime(origin) : m ? '' : p.modified,
+  return { title: m?.title?.trim() || (!valid||valid.state==='pending'?previewFor(p)?.title:undefined) || p.title, description: [m?.description,recording].filter(Boolean).join('\n'), date: origin ? broadcastDidlTime(origin) : m ? '' : p.modified,
     channelInfo:m?.channelInfo?.state==='identified'?m.channelInfo:undefined,
     scheduledStartTime:scheduledEnd?broadcastDidlTime(m!.startTime!):undefined,scheduledEndTime:scheduledEnd?broadcastDidlTime(scheduledEnd):undefined,
     genre: m?.genre?.map(n => genreNames[n >> 4] ?? 'その他').filter((v,i,a) => a.indexOf(v) === i).join('、') || p.genre || '' };

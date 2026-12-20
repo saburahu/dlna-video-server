@@ -42,6 +42,7 @@ export let settings: Settings = {
 };
 export let programs: Program[] = [];
 export let systemUpdateId = 1;
+export function listingChanged(){systemUpdateId++;}
 
 function stationFromMetadata(p:Program,metadata:RecordingMetadata){
   // Keep externally supplied station values; replace/clear only SI-derived ones.
