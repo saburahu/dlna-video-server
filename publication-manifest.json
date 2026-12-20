@@ -10,6 +10,7 @@
     "AVC_FRAME_RATE_SETTINGS.md",
     "AVC_HIGH_GRID_TRIAL.md",
     "BROADCAST_METADATA.md",
+    "BROWSE-SORT.md",
     "CAMERA_AUDIO_COPY_TRIAL.md",
     "CAMERA_FPS_PRESERVATION.md",
     "CAMERA_HDR_SDR.md",
@@ -72,6 +73,7 @@
     "docs/VALIDATION-045.md",
     "docs/VIDEO-STAGE-PLAN-ja.md",
     "docs/ZP2-PLAYBACK-RESEARCH-ja.md",
+    "docs/rolling-pcr.md",
     "package-lock.json",
     "package.json",
     "packaging/Audit-cache.cmd",
@@ -128,6 +130,9 @@
     "packaging/release-notes/0.6.1.md",
     "packaging/release-notes/0.6.2-rc.1.md",
     "packaging/release-notes/0.6.2.md",
+    "packaging/release-notes/0.6.3-rc.3.md",
+    "packaging/release-notes/0.6.3-rc.4.md",
+    "packaging/release-notes/0.6.3.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/runtime-files.mjs",
@@ -305,6 +310,7 @@
     "src/recording-time-contract.ts",
     "src/registry-adapter.ts",
     "src/retained-pts.ts",
+    "src/rolling-pcr.ts",
     "src/server.ts",
     "src/shadow-profile-policy.ts",
     "src/shared-jit-job.ts",
@@ -360,6 +366,7 @@
     "test/broadcast-fixture.ts",
     "test/broadcast-metadata.test.ts",
     "test/broadcast-rc-audit.test.ts",
+    "test/browse-sort.test.ts",
     "test/cadence-normalization.test.ts",
     "test/cadence-plan.test.ts",
     "test/camera-input-http.test.ts",
@@ -446,7 +453,9 @@
     "test/jit-timing-policy.test.ts",
     "test/jit-verification-http.test.ts",
     "test/jit-video-arguments.test.ts",
+    "test/late-sdt.test.ts",
     "test/legacy-formats.test.ts",
+    "test/legacy-pcr-fixture.ts",
     "test/library-discovery.test.ts",
     "test/library-scale.test.ts",
     "test/management-access.test.ts",
@@ -508,6 +517,7 @@
     "test/registry-adapter.test.ts",
     "test/regza-profile-parity.test.ts",
     "test/retained-pts.test.ts",
+    "test/rolling-pcr.test.ts",
     "test/scan-ui-refresh.test.ts",
     "test/source-containment.test.ts",
     "test/split-ts-pcr.test.ts",
@@ -562,7 +572,7 @@
         "DBR-T1010",
         "X9900R"
       ],
-      "sha256": "3eca21e6e7bd9ffca9b2d181145f534c79b0df2ee981ae9e9dd9a3066ccab373"
+      "sha256": "628f6ae96dc2dfd12dd700e62cec5ce9e723f62817b6dee80afbef673b8f7a7e"
     },
     "CHANGELOG.md": {
       "models": [
@@ -570,7 +580,7 @@
         "X9900R",
         "ZP2"
       ],
-      "sha256": "3cf0ad41aa47006409562727510edfc0ede746c82ef12d2a66d1e41f370df1b3"
+      "sha256": "d54cbc5e58570e50a91e25bde18d69f94eaa9aab707a697c0146e8eb44b21bdf"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [
