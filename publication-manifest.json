@@ -61,6 +61,7 @@
     "docs/PUBLIC-INFORMATION.md",
     "docs/PUBLICATION_CHECKLIST.md",
     "docs/RECEIVER-COMPATIBILITY.md",
+    "docs/RECORDING-CLOCK.md",
     "docs/RELEASE-CANDIDATES.md",
     "docs/RELEASE-VERIFICATION-ja.md",
     "docs/RELEASE-v0.3.0.md",
@@ -76,14 +77,12 @@
     "docs/rolling-pcr.md",
     "package-lock.json",
     "package.json",
-    "packaging/Audit-cache.cmd",
     "packaging/HDR-COLOUR-AUDIT.md",
     "packaging/HDR-INSTALL.md",
     "packaging/HDR-PATHS.md",
     "packaging/Setup.cmd",
     "packaging/VIDEO-PROCESSING-DESIGN.md",
     "packaging/archive.ps1",
-    "packaging/audit-pcr-cache.mjs",
     "packaging/autostart.ps1",
     "packaging/avc-tstd-parameters.mjs",
     "packaging/avc-tstd-parameters.test.mjs",
@@ -133,8 +132,11 @@
     "packaging/release-notes/0.6.3-rc.3.md",
     "packaging/release-notes/0.6.3-rc.4.md",
     "packaging/release-notes/0.6.3.md",
+    "packaging/release-notes/0.6.4.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
+    "packaging/retire-pcr.mjs",
+    "packaging/retire-pcr.test.mjs",
     "packaging/runtime-files.mjs",
     "packaging/runtime-files.test.mjs",
     "packaging/runtime-lock.json",
@@ -266,7 +268,6 @@
     "src/mpeg2-trial-settings.ts",
     "src/pacing.ts",
     "src/pcr-background.ts",
-    "src/pcr-cache.ts",
     "src/pcr-index.ts",
     "src/pcr-work.ts",
     "src/picture-density.ts",
@@ -456,7 +457,6 @@
     "test/jit-video-arguments.test.ts",
     "test/late-sdt.test.ts",
     "test/legacy-formats.test.ts",
-    "test/legacy-pcr-fixture.ts",
     "test/library-discovery.test.ts",
     "test/library-scale.test.ts",
     "test/management-access.test.ts",
@@ -471,14 +471,11 @@
     "test/mpeg2-general-input.test.ts",
     "test/mpeg2-jit-target.test.ts",
     "test/pacing.test.ts",
-    "test/pcr-audit-tool.test.ts",
     "test/pcr-background.test.ts",
     "test/pcr-browse-http.test.ts",
     "test/pcr-browse-summary.test.ts",
     "test/pcr-index.test.ts",
-    "test/pcr-inventory-startup.test.ts",
     "test/pcr-management-http.test.ts",
-    "test/pcr-retention.test.ts",
     "test/pcr-seekbar-http.test.ts",
     "test/pcr-work.test.ts",
     "test/picture-density.test.ts",
@@ -573,7 +570,7 @@
         "DBR-T1010",
         "X9900R"
       ],
-      "sha256": "628f6ae96dc2dfd12dd700e62cec5ce9e723f62817b6dee80afbef673b8f7a7e"
+      "sha256": "7aa110748e041d3bc5f360063a847c0aaa393842b6455c223d4bc0bf8dbbcb5a"
     },
     "CHANGELOG.md": {
       "models": [
@@ -581,14 +578,14 @@
         "X9900R",
         "ZP2"
       ],
-      "sha256": "a610603ebff9fc886228c36da980aa25ace1059dc79ba2f8d0ceb0be6d0a4cd0"
+      "sha256": "45efaf9510d78aa437ff85f40435dd29f5c10bdd1cea8a8f20a651923fc15ebb"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [
         "X9900R",
         "DBR-T1010"
       ],
-      "sha256": "686eb91819696284167cc913e6770a8bb89fb496f2fdd1219b462bff76b6075e"
+      "sha256": "4d4fbc144a5a118e97fc794f28a9fecb004f971cf59aa4e0c1dd0dbd45943c54"
     },
     "docs/VALIDATION-044.md": {
       "models": [

@@ -31,7 +31,7 @@ current one-item projection after its UpdateID changes. This distinction is
 necessary to preserve old NPT meaning without showing duplicate items.
 
 Never reinterpret an old whole NPT as a programme NPT. A programme URL revision
-binds source stat, event, complete PCR-index digest, bounds and transport profile.
+binds source stat, event, PCR PID, duration, packet bounds and transport profile.
 Invalid/stale revisions return 410 without falling back to whole media. Disabled
 or older software rejects the distinct route instead of ignoring an unknown
 query and returning a different timeline. A new programme identity separates
