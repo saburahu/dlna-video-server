@@ -133,6 +133,7 @@
     "packaging/release-notes/0.6.3-rc.4.md",
     "packaging/release-notes/0.6.3.md",
     "packaging/release-notes/0.6.4.md",
+    "packaging/release-notes/0.6.5.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/retire-pcr.mjs",
@@ -522,6 +523,7 @@
     "test/startup-diagnostic.test.ts",
     "test/transcode-capabilities.test.ts",
     "test/ts-fixture.ts",
+    "test/ts-prefix.test.ts",
     "test/ts-stability-audit.test.ts",
     "test/tts.test.ts",
     "test/unified-media-scan.test.ts",
@@ -570,7 +572,7 @@
         "DBR-T1010",
         "X9900R"
       ],
-      "sha256": "7aa110748e041d3bc5f360063a847c0aaa393842b6455c223d4bc0bf8dbbcb5a"
+      "sha256": "c60e36ba59ea0bf9fe06e7b4973c27060d93828bcca3c3cf697206769ab399ed"
     },
     "CHANGELOG.md": {
       "models": [
@@ -578,7 +580,7 @@
         "X9900R",
         "ZP2"
       ],
-      "sha256": "45efaf9510d78aa437ff85f40435dd29f5c10bdd1cea8a8f20a651923fc15ebb"
+      "sha256": "b331e4519f5374cb61daeb2745db7210d1aa8bc7767419e4ed4bcbb22264eb0a"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [

@@ -4,8 +4,9 @@ import {SectionAssembler} from './psi-scanner.js';
 import {sectionCrc} from './arib-metadata.js';
 export interface TsSourceClassification {
  version:1;kind:'broadcast-ts'|'avchd-candidate'|'unknown-ts';reason:string;
- extendedChecked?:boolean;scope:'bounded-prefix';packetSize?:number;streamTypes?:number[];playbackIssue?:'recording-profile-codecs-unverified';
+ extendedChecked?:boolean;extendedRevision?:number;scope:'bounded-prefix';packetSize?:number;streamTypes?:number[];playbackIssue?:'recording-profile-codecs-unverified';
 }
+const EXTENDED_REVISION=2;
 export const TS_CLASSIFICATION_BYTES=256*1024;
 /** CRC-checked PAT/PMT + matching actual SDT. Absence of SI never proves a camera. */
 export function classifyTsSource(data:Buffer,file:string):TsSourceClassification {
@@ -28,7 +29,10 @@ export function classifyTsSource(data:Buffer,file:string):TsSourceClassification
   const pid=((packet[1]&31)<<8)|packet[2];if(![0,0x11,ts.pmtPid].includes(pid))continue;
   let assembler=assemblers.get(pid);if(!assembler){assembler=new SectionAssembler();assemblers.set(pid,assembler);}
   for(const s of assembler.feed(packet))if(s.length>=12&&s.length===3+((s[1]&15)<<8)+s[2]&&(s[1]&128)&&(s[5]&1)&&sectionCrc(s)===0){
-   const list=sections.get(pid)??[];if(list.length<16)list.push(s);sections.set(pid,list);
+   const list=sections.get(pid)??[];
+   // Only actual SDT can match this transport. Repeated sections share one slot.
+   if(pid===0x11&&(s[0]!==0x42||list.some(previous=>previous.equals(s))))continue;
+   if(list.length<16)list.push(s);sections.set(pid,list);
   }
  }
  const pat=sections.get(0)?.find(s=>s[0]===0),pmt=ts.pmtPid===null?undefined:sections.get(ts.pmtPid)?.find(s=>s[0]===2);
@@ -68,7 +72,7 @@ export function classifyTsSource(data:Buffer,file:string):TsSourceClassification
  return result('unknown-ts','no-positive-broadcast-or-camera-evidence',extra);
 }
 export function needsBroadcastEvidence(c?:TsSourceClassification){
- return c?.kind==='unknown-ts' && !c.extendedChecked && c.packetSize===188 &&
+ return c?.kind==='unknown-ts' && (!c.extendedChecked || (c.extendedRevision??1)<EXTENDED_REVISION) && c.packetSize===188 &&
   (c.reason==='pat-pmt-crc-or-completeness-unverified' ||
    (c.reason==='no-positive-broadcast-or-camera-evidence' && c.streamTypes?.includes(2) && c.streamTypes.includes(15)));
 }
@@ -93,12 +97,13 @@ export async function inspectTsSource(file:string,expected?:{size:number;mtimeMs
   let result=await prefix(TS_CLASSIFICATION_BYTES);
   if(extend&&needsBroadcastEvidence(result)){
    // Only widen a provisional recording decision. Keep PAT/PMT/SDT and CRC checks.
-   for(const limit of [1024*1024,4*1024*1024]){
+   for(const limit of [1024*1024,4*1024*1024,8*1024*1024]){
     if(data.length>=before.size)break;
     result=await prefix(limit);
     if(!needsBroadcastEvidence(result))break;
    }
    result.extendedChecked=true;
+   result.extendedRevision=EXTENDED_REVISION;
   }
   const after=await fs.stat(file);
   if(after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ino!==before.ino||after.dev!==before.dev)throw Error('TS source changed during classification');
