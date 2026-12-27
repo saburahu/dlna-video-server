@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {displayGeometry} from '../src/display-geometry.js';import {parseMovDisplayHeader} from '../src/mov-display-header.js';import {inputFacts,movInputIssue,movGeometryPlan} from '../src/input-facts.js';import {jitArguments} from '../src/jit-stream.js';import {avcHighRateCandidate,avcHighRateEligible,commonAvcCadence,COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
+import {displayGeometry} from '../src/display-geometry.js';import {parseMovDisplayHeader} from '../src/mov-display-header.js';import {inputFacts,movInputIssue,movGeometryPlan,p3MovSdr} from '../src/input-facts.js';import {jitArguments} from '../src/jit-stream.js';import {avcHighRateCandidate,avcHighRateEligible,commonAvcCadence,COMMON_AVC_CFR} from '../src/compatible-container-cfr.js';
 import {classifyDisplayCadence} from '../src/display-cadence.js';
 const identity=[65536,0,0,0,65536,0,0,0,1073741824];
 function video(rotation=90){const matrices:Record<number,number[]>={0:identity,90:[0,65536,0,-65536,0,0,1080*65536,0,1073741824],270:[0,-65536,0,65536,0,0,0,1920*65536,1073741824],180:[-65536,0,0,0,-65536,0,1920*65536,1080*65536,1073741824]},m=matrices[rotation];return {index:0,codec_type:'video',codec_name:'h264',profile:'High',level:40,width:1920,height:1080,pix_fmt:'yuv420p',field_order:'progressive',sample_aspect_ratio:'1:1',display_aspect_ratio:'16:9',color_range:'tv',color_space:'bt709',color_primaries:'bt709',color_transfer:'bt709',r_frame_rate:'30/1',avg_frame_rate:'30/1',side_data_list:[{side_data_type:'Display Matrix',rotation:-rotation,displaymatrix:m.map((_,i)=>i%3===0?`${String(i/3).padStart(8,'0')}: ${m.slice(i,i+3).join(' ')}`:null).filter(Boolean).join('\n')}]};}
@@ -58,4 +58,60 @@ test('verified MOV rotations use common 60p input evidence and respect the estab
   assert.equal(avcHighRateEligible(p),false);
   assert.equal(commonAvcCadence(p,true,true),undefined);
  }
+});
+
+test('oriented full-range P3-D65 SDR uses one range conversion and a real BT.709 primary transform',()=>{
+ const v={...video(),pix_fmt:'yuvj420p',color_range:'pc',color_primaries:'smpte432'};
+ const probe=(stream:any)=>({streams:[stream],inputFacts:inputFacts({streams:[stream]})});
+ const geometry=movGeometryPlan('clip.MOV',probe(v));
+ assert.ok(geometry&&p3MovSdr(v));
+ const args=jitArguments('clip.MOV',2989,3,undefined,undefined,undefined,{geometry,convertP3To709:p3MovSdr(v),aspectFit:true,fullRange:true,receiverCfr:COMMON_AVC_CFR});
+ const vf=args[args.indexOf('-vf')+1];
+ assert.equal(vf.split('in_range=pc:out_range=tv').length,2);
+ assert.match(vf,/transpose=.*fps=.*scale=.*colorspace=.*iprimaries=smpte432.*all=bt709/);
+ assert.equal(args[args.indexOf('-color_primaries')+1],'bt709');
+ for(const patch of [{color_range:'tv'},{color_space:'unknown'},{color_transfer:'arib-std-b67'},{color_primaries:'smpte431'},{field_order:'tt'}])
+  assert.ok(movInputIssue('clip.MOV',probe({...v,...patch})));
+ assert.equal(p3MovSdr(video()),false);
+ const limited={...v,color_range:'tv',pix_fmt:'yuv420p'};
+ assert.ok(p3MovSdr(limited));
+ const landscape=jitArguments('clip.mov',2989,3,undefined,undefined,undefined,{convertP3To709:true});
+ const filter=landscape[landscape.indexOf('-vf')+1];
+ assert.match(filter,/colorspace=.*iprimaries=smpte432/);
+ assert.doesNotMatch(filter,/in_range=pc/);
+});
+
+test('MOV track scale and centered aperture require consistent sample, clap, matrix and decoder facts',()=>{
+ const make=(scaled:boolean,bad=false)=>{
+  const w=scaled?1920:1800,h=scaled?1080:1000;
+  const aperture=(name:string,width:number,height:number)=>{
+   const b=Buffer.alloc(12);b.writeUInt32BE(width*65536,4);b.writeUInt32BE(height*65536,8);return box(name,b);
+  };
+  const clap=Buffer.alloc(32);
+  [w,1,h,1,0,1,0,1].forEach((n,i)=>clap.writeUInt32BE(n,4*i));
+  const base=moov([box('clap',clap)]),tk=base.indexOf('tkhd')+4;
+  if(scaled){
+   base.writeUInt32BE(2160*65536,tk+64);
+   base.writeUInt32BE(3840*65536,tk+76);base.writeUInt32BE(2160*65536,tk+80);
+  }
+  const tapt=box('tapt',aperture('clef',w,h),aperture('prof',bad?1918:1920,1080),aperture('enof',1920,1080));
+  const trak=base.indexOf('trak')-4;
+  return parseMovDisplayHeader(box('moov',base.subarray(8,trak),box('trak',base.subarray(trak+8),tapt)));
+ };
+ const scaled=make(true),v=video();
+ assert.ok(scaled.uniformTrackScale);
+ assert(!displayGeometry(v,scaled).plan);
+ v.side_data_list[0].displaymatrix=v.side_data_list[0].displaymatrix.replace(String(1080*65536),String(2160*65536));
+ assert.equal(displayGeometry(v,scaled).plan?.rotation,90);
+ assert.ok(make(true,true).issue);
+ const crop=make(false),u:any={...video(),pix_fmt:'yuvj420p'};
+ assert.equal(crop.cleanAperture,undefined);
+ assert(!displayGeometry(u,crop).plan);
+ u.side_data_list.push({side_data_type:'Frame Cropping',crop_left:60,crop_right:60,crop_top:40,crop_bottom:40});
+ const plan=displayGeometry(u,crop).plan!;
+ assert.equal(plan.displayDar,1000/1800);
+ assert.equal(plan.filters[0],'crop=1800:1000:60:40');
+ u.side_data_list[1].crop_left++;
+ assert(!displayGeometry(u,crop).plan);
+ assert.ok(make(false,true).issue);
 });

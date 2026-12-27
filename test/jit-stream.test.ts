@@ -71,12 +71,16 @@ test('high grid reproduces the verified AVC B1 arguments at the beginning and af
  const seek={requested:1.02,anchor:{pts:0,index:0},firstVideoTicks:92850,audioTrimTicks:92160,minimumTicks:1500,policyFingerprint:'synthetic',preRollSeconds:1.0316666667};
  for(const origin of [undefined,seek]){
   const args=jitArguments('synthetic.mov',1500,3,origin,undefined,undefined,{receiverCfr:COMMON_AVC_CFR,avcFrameRate:'60000/1001'});
-  for(const [key,value] of Object.entries({'-profile:v':'high','-level:v':'4.2','-g':'120','-bf':'1','-refs':'2','-b:v':'8M','-maxrate':'10M','-bufsize':'10M','-muxrate':'12000000','-enc_time_base:v':'1001/60000','-fps_mode':'passthrough',
-   '-x264-params':'nal-hrd=vbr:force-cfr=1:aud=1:repeat-headers=1:scenecut=0:rc-lookahead=12:b-pyramid=none:b-adapt=0'})){
+  for(const [key,value] of Object.entries({'-profile:v':'high','-level:v':'4.2','-g':'180','-bf':'1','-refs':'2','-b:v':'8M','-maxrate':'10M','-bufsize':'10M','-muxrate':'12000000','-enc_time_base:v':'1001/60000','-fps_mode':'passthrough',
+   '-x264-params':'nal-hrd=vbr:force-cfr=1:aud=1:repeat-headers=1:scenecut=0:rc-lookahead=12:b-pyramid=none:b-adapt=0:intra-refresh=1'})){
    assert.ok(args.includes(key),key);
    assert.equal(args[args.indexOf(key)+1],value,key);
   }
-  for(const key of ['-keyint_min','-force_key_frames','-forced-idr'])assert.ok(!args.includes(key),key);
+  assert(!args.includes('-keyint_min'));
+  for(const [key,value] of [['-forced-idr','1'],['-force_key_frames','expr:eq(n,30)']]){
+   assert.equal(args.filter(a=>a===key).length,origin?0:1);
+   if(!origin)assert.equal(args[args.indexOf(key)+1],value);
+  }
   assert.match(args[args.indexOf('-vf')+1],/fps=60000\/1001:round=near/);
  }
 });

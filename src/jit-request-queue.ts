@@ -7,8 +7,9 @@ export interface JitRequestLease {
   ready:()=>Promise<void>;
   check:()=>void;
   finish:()=>void;
+  onReplace:(cancel:()=>void)=>void;
 }
-interface Slot {order:number;id:string;res:ServerResponse;controller:AbortController;done:Promise<void>;limit:1|2}
+interface Slot {cancel?:()=>void;order:number;id:string;res:ServerResponse;controller:AbortController;done:Promise<void>;limit:1|2}
 
 /** Latest HTTP request wins; cleanup is a barrier, not a fixed delay.
  * Order must be allocated at arrival, before any asynchronous client lookup.
@@ -20,9 +21,18 @@ export class JitRequestQueue {
   constructor(private trace:(category:string,detail:unknown)=>void=()=>{}){}
   has(key:string){return this.slots.has(key);}
   status(){return {occupied:this.slots.size,clients:[...this.slots.keys()]};}
+  // Transfer a disconnected producer's slot atomically. Its cleanup barrier
+  // remains in effect for subsequent seeks and replacements.
+  adopt(key:string,previous:number,order:number,res:ServerResponse,attach:()=>boolean){
+    const slot=this.slots.get(key);
+    if(!slot||slot.order!==previous||order<=(this.orders.get(key)??-1)||res.destroyed||!slot.res.destroyed||!attach())return;
+    this.orders.set(key,order);
+    slot.order=order;slot.res=res;
+    return slot.done;
+  }
   async stop(key:string){
     const slot=this.slots.get(key);if(!slot)return;
-    slot.controller.abort(new Error('JIT runtime stopped'));slot.res.destroy();await slot.done;
+    slot.cancel?.();slot.controller.abort(new Error('JIT runtime stopped'));slot.res.destroy();await slot.done;
   }
   begin(key:string,order:number,id:string,res:ServerResponse,limit:1|2=2):JitRequestLease|undefined {
     if(order<=(this.orders.get(key)??-1)){
@@ -49,13 +59,13 @@ export class JitRequestQueue {
     if(previous){
       this.trace('REQUEST_CANCEL_BEGIN',{key,generation:order,requestId:id,previousRequestId:previous.id});
       previous.controller.abort(new Error('Superseded by newer HTTP request'));
-      previous.res.destroy();
+      previous.cancel?.();previous.res.destroy();
     }
     const check=()=>{
       if(this.slots.get(key)!==slot||controller.signal.aborted||res.destroyed)
         throw new Error('JIT request superseded or disconnected');
     };
-    return {generation:order,requestId:id,signal:controller.signal,check,
+    return {generation:order,requestId:id,signal:controller.signal,check,onReplace:cancel=>{slot.cancel=cancel},
       ready:async()=>{await previous?.done;check();slot.limit=limit;this.trace('REQUEST_CLEANUP_COMPLETE',{key,generation:order,requestId:id,previousRequestId:previous?.id,seconds:(performance.now()-cancelAt)/1000});},
       finish:()=>{if(finished)return;finished=true;res.off('close',close);if(this.slots.get(key)===slot)this.slots.delete(key);release();this.trace('REQUEST_RELEASED',{key,generation:order,requestId:id,...this.status()});}
     };

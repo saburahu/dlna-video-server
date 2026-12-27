@@ -68,3 +68,15 @@ test('catalog refreshes old HLG MOV with missing AAC config once and retains cad
  db.queueMovDisplayHeaders();
  assert.equal(db.get(row.objectId)?.probeStatus,'ready');
 });
+
+import {hdrHostCapability,hdrHostRejects} from '../src/hdr-normalization.js';
+test('HLG-only host rejects PQ while preserving SDR and unrestricted HDR hosts',()=>{
+ const hlg=hdrNormalizationPlan(fixture())!;
+ const pq={...hlg,input:{...hlg.input,transfer:'smpte2084' as const}};
+ const scoped=hdrHostCapability(JSON.stringify({unified:true,ready:true,hlgOnly:true}));
+ assert.equal(hdrHostRejects(scoped,hlg),false);
+ assert.equal(hdrHostRejects(scoped,pq),true);
+ assert.equal(hdrHostRejects({ready:true},pq),false);
+ assert.equal(hdrHostRejects({ready:false},hlg),true);
+ assert.equal(hdrHostRejects({ready:false},undefined),false);
+});

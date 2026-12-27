@@ -1,6 +1,6 @@
 import {jitPlaybackProbe} from './mov-audio-selection.js';
 import {jitPresentationDuration} from './mov-presentation-timing.js';
-import {HDR_HOST_UNAVAILABLE,hdrNormalizationPlan,type HdrHostCapability} from './hdr-normalization.js';
+import {HDR_HOST_UNAVAILABLE,hdrHostRejects,hdrNormalizationPlan,type HdrHostCapability} from './hdr-normalization.js';
 import {movInputIssue,movGeometryPlan} from './input-facts.js';
 import {mpeg2TrialState} from './receiver-mpeg2-trial.js';
 import {mpeg2InputEligibility,mpeg2UnprocessableInput} from './mpeg2-input-scope.js';
@@ -27,7 +27,7 @@ export function catalogJitCandidate(entry:ExperimentalEntry,p:ExperimentalJitPol
   if(!entry.lightweightProbe){reject('input-metadata-missing');return;}
   if(entry.sourceStale&&reject('source-fingerprint-stale'))return;
   const hdr=hdrNormalizationPlan(entry.lightweightProbe);
-  if(hdr&&host?.ready===false&&reject(HDR_HOST_UNAVAILABLE))return;
+  if(hdrHostRejects(host,hdr)&&reject(HDR_HOST_UNAVAILABLE))return;
   const audioClockIssue=entry.lightweightProbe.streams?.find((v:any)=>v.codec_type==='audio')?.aacLcClockIssue;
   if(audioClockIssue&&reject('aac-opening-clock: '+audioClockIssue))return;
   const movIssue=movInputIssue(entry.filename,entry.lightweightProbe,hdr);

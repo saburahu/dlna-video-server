@@ -19,7 +19,7 @@ const require=createRequire(import.meta.url);
 const Packet=require('aribts/lib/packet') as new(b:Buffer)=>{decode():{PID:number;payload_unit_start_indicator:number;data_byte?:Buffer}};
 export interface JitStats {packets:number;audioFrames:number;videoPictures:number;pcrIntervals:number;maxPcrMs:number;ttsWraps:number;firstPcr?:number;lastPcr?:number;firstVideoPts?:number;lastVideoPts?:number;firstAudioPts?:number;lastAudioPts?:number;lastAudioFramePts?:number;minVideoDelta?:number;maxHeldBytes:number}
 export const newJitStats=():JitStats=>({packets:0,audioFrames:0,videoPictures:0,pcrIntervals:0,maxPcrMs:0,ttsWraps:0,maxHeldBytes:0});
-export interface JitSourceTransforms {retainedCorrectionTicks?:number;videoOnly?:boolean;cameraTsTimeline?:boolean;avcFrameRate?:AvcFrameRate;mainMux12?:boolean;cameraFieldRate?:boolean;audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;normalizeAudioClock?:number;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
+export interface JitSourceTransforms {convertP3To709?:boolean;p3Matrix?:'bt709'|'smpte170m';retainedCorrectionTicks?:number;videoOnly?:boolean;cameraTsTimeline?:boolean;avcFrameRate?:AvcFrameRate;mainMux12?:boolean;cameraFieldRate?:boolean;audioStreamIndex?:number;hdrNormalization?:HdrNormalizationPlan;geometry?:DisplayGeometry;deinterlace?:boolean;resample?:boolean;channelMix?:boolean;aspectFit?:boolean;fullRange?:boolean;reconcileAudioTimeline?:boolean;normalizeAudioClock?:number;repairMp4AacOrigin?:boolean;receiverCfr?:ReceiverCfr}
 export function jitArguments(source:string,minimumTicks:number,seconds:number,seek?:JitSeekPlan,clock?:QuantizedTimingPolicy,encoderNominalRate?:string,transforms:JitSourceTransforms={}){
  assert.ok(Number.isSafeInteger(minimumTicks)&&minimumTicks>0&&seconds>0&&Number.isFinite(seconds));
  // A fixed output grid enforces the removal interval itself. Thinning source
@@ -91,6 +91,7 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
  if(transforms.aspectFit)a[a.indexOf('-vf')+1]=a[a.indexOf('-vf')+1].replace('scale=1920:1080:flags=lanczos',"scale=w='if(gt(dar,16/9),1920,trunc(1080*dar/2)*2)':h='if(gt(dar,16/9),trunc(1920/dar/2)*2,1080)':flags=lanczos,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1");
  if(transforms.geometry){
   // Explicit normalization, once only. Keep timestamp selection and all encoder/TS settings.
+  if(transforms.geometry.explicitCrop)a.splice(a.indexOf('-i'),0,'-apply_cropping:v:0','codec');
   a.splice(a.indexOf('-i'),0,'-noautorotate','-display_rotation:v:0','0');
   const vf=a.indexOf('-vf')+1;
   a[vf]=[...transforms.geometry.filters,a[vf]].join(',');
@@ -98,6 +99,17 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
   a.splice(a.indexOf('-f'),0,'-map_metadata','-1','-metadata:s:v:0','rotate=0');
  }
  if(transforms.fullRange){a[a.indexOf('-vf')+1]=a[a.indexOf('-vf')+1].replace('flags=lanczos','flags=lanczos:in_range=pc:out_range=tv');a.splice(a.indexOf('-f'),0,'-color_range','tv');}
+ if(transforms.convertP3To709){
+  assert.ok(!transforms.hdrNormalization);
+  // The scaler already maps full-range sources to limited range. Convert primaries
+  // in linear light, preserving the existing sampling and display geometry.
+  const vf=a.indexOf('-vf')+1;
+  const range=transforms.fullRange?'flags=lanczos:in_range=pc:out_range=tv':'flags=lanczos';
+  assert.ok(a[vf].includes(range));
+  const matrix=transforms.p3Matrix==='smpte170m'?'smpte170m':'bt709';
+  a[vf]=a[vf].replace(range,range+',format=yuv420p,colorspace=ispace='+matrix+':iprimaries=smpte432:itrc=bt709:irange=tv:all=bt709:range=tv:format=yuv420p');
+  a.splice(a.indexOf('-f'),0,'-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709');
+ }
  if(transforms.hdrNormalization){const vf=a.indexOf('-vf')+1,at=a[vf].indexOf('scale=');assert.ok(fixedGrid&&at>=0&&!transforms.fullRange&&!transforms.deinterlace,'HDR requires the common progressive AVC contract');a[vf]=a[vf].slice(0,at)+hdrSpatialFilter(transforms.hdrNormalization);a.splice(a.indexOf('-f'),0,'-map_metadata','-1','-map_chapters','-1','-color_range','tv','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709');}
  if(transforms.cameraFieldRate)assert.ok(highGrid&&transforms.cameraTsTimeline&&transforms.deinterlace);
  const deinterlace=transforms.deinterlace?`bwdif=mode=${transforms.cameraFieldRate?'send_field':'send_frame'}:parity=auto:deint=all,`:'';
@@ -128,6 +140,10 @@ export function jitArguments(source:string,minimumTicks:number,seconds:number,se
   a[a.indexOf('-enc_time_base:v')+1]=recipe.timeBase;
   a[a.indexOf('-x264-params')+1]=recipe.x264;
   for(const option of ['-keyint_min','-force_key_frames','-forced-idr'])a.splice(a.indexOf(option),2);
+  // A second random access point for receivers joining the opening late.
+  // Each Seek already starts a new stream with an IDR.
+  if(!seek)
+   a.splice(a.indexOf('-x264-params'),0,'-forced-idr','1','-force_key_frames',`expr:eq(n,${recipe.openingIdrFrame})`);
  }
  return a;
 }

@@ -20,6 +20,10 @@ test('NVENC B1 changes encoder options and preserves stream clocks, mux and audi
     const result=jitEncoderArguments(base,{kind:'sdr',encode:'nvenc-b1'});
     assert.equal(result[result.indexOf('-c:v')+1],'h264_nvenc');
     assert.equal(result[result.indexOf('-dpb_size')+1],'2');
+    assert.equal(result[result.indexOf('-g')+1],'120');
+    assert(!result.includes('-force_key_frames'));
+    assert.equal(result.filter(a=>a==='-forced-idr').length,1);
+    assert(!result.some(a=>a.includes('intra-refresh')));
     assert.deepEqual(result.slice(result.indexOf('-mpegts_copyts')),base.slice(base.indexOf('-mpegts_copyts')));
     assert.throws(()=>jitEncoderArguments(jitArguments('source.mp4',2989,8,undefined,undefined,undefined,
         {receiverCfr:COMMON_AVC_CFR}),{kind:'sdr',encode:'nvenc-b1'}));

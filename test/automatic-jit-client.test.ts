@@ -41,8 +41,8 @@ const bdrBrowse='<u:Browse><Filter>funai:dnUrl,res@dlna:cleartextSize</Filter></
 function policy():ExperimentalJitPolicy {const p=initialShadowPolicy();p.profiles=[p.profiles[0],mpeg2JitProfile()];p.capabilities={encoders:[{codec:'h264',available:true},{codec:'mpeg2video',available:true},{codec:'aac',available:true}],decoders:[{codec:'h264',available:true},{codec:'hevc',available:true},{codec:'aac',available:true}]};return {version:'experimental-jit-v1',enabled:true,targetProfile:'legacy-jp-observed',policy:p,capabilities:[],items:[],catalogMetadataResources:true,automaticClients:{version:AUTOMATIC_CLIENT_VERSION,enabled:true}};}
 function endpoint(dixim=false,deviceId='uuid:never-registered',remoteIp='127.0.0.1') {
  const xml=dixim?'<serviceType>urn:schemas-digion-com:service:X_AccessControl:1</serviceType><serviceType>urn:schemas-digion-com:service:X_DeviceConfiguration:1</serviceType>':'<serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType><controlURL>/MediaServer/ConnectionManager/Control</controlURL><SCPDURL>/xml/ConnectionManager.xml</SCPDURL>';
- const features=endpointFamilyFeatures(xml,[dixim?'DiXiM/4.0':'Intel_SDK_for_UPnP_devices/1.2']),c=classifyClientFamily(features.signals),controlUrl=`http://${remoteIp}/cm`;
- return {features,device:{remoteIp,deviceId,descriptionUrl:`http://${remoteIp}/description.xml`,controlUrl,allowEmptySink:true},capability:{remoteIp,deviceId,controlUrl,sink:'',sinkHash:snapshotHash(''),acquiredAt:new Date().toISOString(),origin:'current-read' as const,implementation:{version:FAMILY_VERSION,fingerprint:c.fingerprint,family:c.family}}};
+ const features=endpointFamilyFeatures(xml,[dixim?'DiXiM/4.0':'Intel_SDK_for_UPnP_devices/1.2']),c=classifyClientFamily(features.signals),host=remoteIp.includes(':')?`[${remoteIp}]`:remoteIp,controlUrl=`http://${host}/cm`;
+ return {features,device:{remoteIp,deviceId,descriptionUrl:`http://${host}/description.xml`,controlUrl,allowEmptySink:true},capability:{remoteIp,deviceId,controlUrl,sink:'',sinkHash:snapshotHash(''),acquiredAt:new Date().toISOString(),origin:'current-read' as const,implementation:{version:FAMILY_VERSION,fingerprint:c.fingerprint,family:c.family}}};
 }
 
 for(const mpeg of [false,true])test(`normal ${mpeg?'MPEG-2':'AVC'} two-audio Browse/GET binding cannot become single or transfer to another client`,async t=>{
@@ -148,13 +148,19 @@ test('two unregistered peers keep independent Browse bindings and sessions; fore
  p.maxConcurrentSessions=1;await fs.writeFile(path.join(dir,'jit.json'),JSON.stringify(p)); // Explicit rollback mode.
  const entry:ExperimentalEntry={objectId:'experimental/catalog-item/'+'b'.repeat(32),filename:'source.mp4',fingerprint:{path:file,size:st.size,mtimeMs:st.mtimeMs},sourceState:'unanalysed',decisions:[],lightweightProbe:probe};let active=false,stops=0,starts=0;
  const service=createExperimentalJit(dir,()=>{},{discover:async ip=>[endpoint(false,'uuid:'+ip,ip)],devices:async()=>[],capability:async d=>endpoint(false,d.deviceId!,d.remoteIp).capability,inspect:async()=>({probe,cacheHit:true}),timing:async(_d,source,target,_probe,mode)=>({version:'test',key:'original',sourceFingerprint:source,targetTimingFingerprint:snapshotHash(JSON.stringify(target)),mode:mode??'auto',assessment:{},cacheHit:true}),createRuntime:async()=>{starts++;return {server:createServer(),status:()=>({state:active?'streaming' as const:'stopped' as const,active,executors:active?1:0,maxConcurrentExecutors:1,cancellations:0,lastResult:undefined}),stop:async()=>{active=false;stops++;},handle:async(_req,res)=>{active=true;res.writeHead(200);res.write('live');await new Promise<void>(r=>res.once('close',()=>{active=false;r();}));}};}});
- const server=createServer((req,res)=>{void(async()=>{if(req.url==='/browse'){await service.observeClient(req);res.end(JSON.stringify((await service.decorate(entry,req.socket.remoteAddress!)).jit??null));}else await service.deliver(req,res,entry);})();});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));t.after(()=>{server.closeAllConnections();server.close();});const base='http://127.0.0.1:'+(server.address() as {port:number}).port;
- const get=(url:string,ip:string)=>new Promise<IncomingMessage>((resolve,reject)=>{const req=request(url,{localAddress:ip,headers:intelUA},resolve);req.on('error',reject);req.end();});
- for(const ip of ['127.0.0.1','127.0.0.2']){const r=await get(base+'/browse',ip);r.resume();await new Promise(r=>setImmediate(r));}await service.automaticIdle();
- const first=(await service.decorate(entry,'127.0.0.1')).jit!,second=(await service.decorate(entry,'127.0.0.2')).jit!;assert.ok(first.clientBinding&&second.clientBinding);assert.notEqual(first.clientBinding,second.clientBinding);
+ // macOS only assigns 127.0.0.1 by default. Use a second real loopback
+ // listener on ::1 there, sharing the same service and admission limits.
+ const peer=process.platform==='darwin'?'::1':'127.0.0.2';
+ const listen=async(address:string)=>{
+ const server=createServer((req,res)=>{void(async()=>{if(req.url==='/browse'){await service.observeClient(req);res.end(JSON.stringify((await service.decorate(entry,req.socket.remoteAddress!)).jit??null));}else await service.deliver(req,res,entry);})();});await new Promise<void>(r=>server.listen(0,address,r));t.after(()=>{server.closeAllConnections();server.close();});return 'http://'+(address==='::1'?'[::1]':address)+':'+(server.address() as {port:number}).port;
+ };
+ const base=await listen('127.0.0.1'),secondBase=peer==='::1'?await listen(peer):base;
+ const get=(url:string,ip:string)=>new Promise<IncomingMessage>((resolve,reject)=>{const req=request(ip===peer?url.replace(base,secondBase):url,{localAddress:ip,headers:intelUA},resolve);req.on('error',reject);req.end();});
+ for(const ip of ['127.0.0.1',peer]){const r=await get(base+'/browse',ip);r.resume();await new Promise(r=>setImmediate(r));}await service.automaticIdle();
+ const first=(await service.decorate(entry,'127.0.0.1')).jit!,second=(await service.decorate(entry,peer)).jit!;assert.ok(first.clientBinding&&second.clientBinding);assert.notEqual(first.clientBinding,second.clientBinding);
  const streaming=await get(base+'/media?clientBinding='+first.clientBinding,'127.0.0.1');assert.equal(streaming.statusCode,200);
- const foreign=await get(base+'/media?clientBinding='+first.clientBinding,'127.0.0.2');assert.equal(foreign.statusCode,503);foreign.resume();assert.equal(starts,1);assert.equal(stops,0);assert.ok(active);
- const busy=await get(base+'/media?clientBinding='+second.clientBinding,'127.0.0.2');assert.equal(busy.statusCode,409);busy.resume();assert.ok(active);assert.equal(stops,0);
+ const foreign=await get(base+'/media?clientBinding='+first.clientBinding,peer);assert.equal(foreign.statusCode,503);foreign.resume();assert.equal(starts,1);assert.equal(stops,0);assert.ok(active);
+ const busy=await get(base+'/media?clientBinding='+second.clientBinding,peer);assert.equal(busy.statusCode,409);busy.resume();assert.ok(active);assert.equal(stops,0);
  streaming.destroy();for(let i=0;i<50&&active;i++)await new Promise(r=>setTimeout(r,10));assert.equal(active,false);
 });
 

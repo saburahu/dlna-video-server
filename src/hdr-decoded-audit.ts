@@ -1,5 +1,5 @@
 import type {HdrNormalizationPlan} from './hdr-normalization.js';
-import {HDR_AMF_RECIPE,HDR_VULKAN_RECIPE,type HdrAcceleration} from './hdr-jit-pipeline.js';
+import {HDR_VT_RECIPE,HDR_AMF_RECIPE,HDR_VULKAN_RECIPE,type HdrAcceleration} from './hdr-jit-pipeline.js';
 
 const enums=[
  new Set(['tv','pc','unknown']),
@@ -9,7 +9,7 @@ const enums=[
 ];
 const colourLine=/^color_range:([a-z0-9_-]+)\s+color_space:([a-z0-9_-]+)(?:\s+color_primaries:([a-z0-9_-]+)\s+color_trc:([a-z0-9_-]+))?$/;
 const colourContinuation=/^color_primaries:([a-z0-9_-]+)\s+color_trc:([a-z0-9_-]+)$/;
-const showinfo=/^\[(Parsed_showinfo_\d+ @ [a-fA-F\d]+)\]\s+(.*)$/;
+const showinfo=/^\[(Parsed_showinfo_\d+ @ (?:0x)?[a-fA-F\d]+)\]\s+(.*)$/;
 const frameLine=/^n:\s*(\d+)\s+pts:\s*\S+.*?\bfmt:([a-zA-Z0-9_]+)\s+.*?\bs:(\d+)x(\d+)\s+i:[PTB]\s+iskey:[01]\s+type:[A-Z?]\s*$/;
 const knownFormat=/^(?:yuvj?\d+p(?:\d+(?:le|be))?|p0[01]0le|nv12|vulkan|d3d11|cuda|amf)$/;
 const MAX_UNVERIFIED_OUTPUT_SECONDS=5;
@@ -36,7 +36,7 @@ export class HdrDecodedAudit {
  constructor(plan:HdrNormalizationPlan,acceleration?:HdrAcceleration,
   private readonly observe?:(event:'indeterminate'|'recovered',counts:Readonly<typeof this.counts>)=>void){
   const resized=acceleration===HDR_AMF_RECIPE;
-  const format=resized?'p010le':acceleration===HDR_VULKAN_RECIPE?'vulkan':'yuv420p10le';
+  const format=resized||acceleration===HDR_VT_RECIPE?'p010le':acceleration===HDR_VULKAN_RECIPE?'vulkan':'yuv420p10le';
   this.expectedGeometry=format+' '+(resized?plan.fitWidth:plan.input.width)+'x'+(resized?plan.fitHeight:plan.input.height);
   this.expectedColour=['tv','bt2020nc','bt2020',plan.input.transfer];
  }

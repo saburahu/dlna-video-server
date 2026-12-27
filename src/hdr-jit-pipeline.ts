@@ -13,7 +13,8 @@ export function requireHdrColourTool(){const tool=hdrColourTool();let p=checks.g
 
 export const HDR_AMF_RECIPE='amf-hlg-pq-p010-bilinear-v1';
 export const HDR_VULKAN_RECIPE='vulkan-video-lanczos-v1';
-export type HdrAcceleration=typeof HDR_AMF_RECIPE|typeof HDR_VULKAN_RECIPE;
+export const HDR_VT_RECIPE='videotoolbox-p010-vulkan-lanczos-v1';
+export type HdrAcceleration=typeof HDR_VT_RECIPE|typeof HDR_AMF_RECIPE|typeof HDR_VULKAN_RECIPE;
 
 export function hdrVulkanArguments(base:readonly string[]){
  return withHardwareVideoStage(base,{surface:'vulkan',device:'hdr'},filter=>{
@@ -30,6 +31,17 @@ export function hdrCpuVulkanArguments(base:readonly string[]){
  assert.ok(vf>0&&args[vf].includes('libplacebo='),'CPU HDR requires its verified colour graph');
  args[vf]='format=yuv420p10le,'+args[vf];
  return ['-init_hw_device','vulkan=hdr:0','-filter_hw_device','hdr',...args];
+}
+
+// Download the original 10-bit surface before the common audit, rotation
+// and tone map. No scaling or colour conversion in VideoToolbox.
+export function hdrVideoToolboxArguments(base:readonly string[]){
+ const args=hdrCpuVulkanArguments(base);
+ const input=args.indexOf('-i'),vf=args.indexOf('-vf')+1;
+ assert(input>0&&vf>input&&!args.includes('-hwaccel'));
+ args[vf]=args[vf].replace(/^format=yuv420p10le,/,'hwdownload,format=p010le,');
+ args.splice(input,0,'-hwaccel','videotoolbox','-hwaccel_output_format','videotoolbox_vld');
+ return args;
 }
 
 export function hdrAmfArguments(base:readonly string[]){

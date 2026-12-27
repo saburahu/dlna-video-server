@@ -44,3 +44,13 @@ test('independent decoded audio start preserves WMA delay without relaxing the c
  assert.throws(()=>validateJitSegmentEnd({...stats,firstAudioPts:shift+18000},0,1,1,shift,.093),/starts outside/);
  assert.throws(()=>validateJitSegmentEnd(stats,0,1,1,shift,NaN),/Invalid source/);
 });
+
+test('catalog startup releases at 1.5 seconds and keeps the 1.1 second pacing lead',async()=>{
+ const {CATALOG_JIT_STARTUP_SECONDS}=await import('../src/jit-server.js');
+ assert.equal(ENCODE_RECIPE.leadMs,1100);
+ const blocks=[1.1,1.49,1.5,2.2].map(mediaSeconds=>({bytes:Buffer.alloc(1),mediaSeconds}));
+ const ready:number[]=[];
+ assert.deepEqual(await collect(startupBlocks(Readable.from(blocks),CATALOG_JIT_STARTUP_SECONDS,
+  (seconds,bytes)=>{assert.equal(bytes,3);ready.push(seconds);})),blocks);
+ assert.deepEqual(ready,[1.5]);
+});

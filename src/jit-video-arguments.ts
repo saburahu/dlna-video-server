@@ -1,6 +1,7 @@
+import {AVC_5994_JIT} from './avc-5994-jit.js';
 import assert from 'node:assert/strict';
 import {hdrExecutionRoute,type HdrHostCapability,type HdrNormalizationPlan} from './hdr-normalization.js';
-import {HDR_AMF_RECIPE, HDR_VULKAN_RECIPE, hdrAmfArguments, hdrVulkanArguments, hdrCpuVulkanArguments, type HdrAcceleration} from './hdr-jit-pipeline.js';
+import {HDR_VT_RECIPE,hdrVideoToolboxArguments,HDR_AMF_RECIPE, HDR_VULKAN_RECIPE, hdrAmfArguments, hdrVulkanArguments, hdrCpuVulkanArguments, type HdrAcceleration} from './hdr-jit-pipeline.js';
 import {sdrHardwareArguments, type HardwareVideoInput, type ResizedYuvSurface} from './video-processing-stage.js';
 
 export type JitVideoExecution =
@@ -46,7 +47,8 @@ export function selectJitVideoExecution(options:{
 
 export function jitEncoderArguments(base:readonly string[], execution:JitVideoExecution):string[] {
     const result=execution.kind==='hdr'
-        ? execution.acceleration===HDR_AMF_RECIPE?hdrAmfArguments(base):hdrVulkanArguments(base)
+        ? execution.acceleration===HDR_VT_RECIPE?hdrVideoToolboxArguments(base)
+        : execution.acceleration===HDR_AMF_RECIPE?hdrAmfArguments(base):hdrVulkanArguments(base)
         : execution.kind==='hdr-single'?hdrCpuVulkanArguments(base)
         : execution.kind==='sdr'&&execution.decode
             ?sdrHardwareArguments(base,execution.decode.input,execution.decode.surface):[...base];
@@ -63,7 +65,12 @@ export function jitEncoderArguments(base:readonly string[], execution:JitVideoEx
         expect('-level:v','4.2');
         expect('-bf','1');
         expect('-refs','2');
-        expect('-g','120');
+        // NVENC keeps its original IDR cadence. PIR and the opening IDR are x264-only.
+        result[expect('-g',String(AVC_5994_JIT.gop))]='120';
+        if(result.includes('-force_key_frames')){
+            result.splice(expect('-force_key_frames',`expr:eq(n,${AVC_5994_JIT.openingIdrFrame})`)-1,2);
+            result.splice(expect('-forced-idr','1')-1,2);
+        }
         expect('-enc_time_base:v','1001/60000');
         const parameters=result.indexOf('-x264-params');
         assert.ok(parameters>=0&&result[parameters+1]?.includes('nal-hrd=vbr'),'NVENC requires the AVC B1 rate-control recipe');

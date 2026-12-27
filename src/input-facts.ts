@@ -27,6 +27,13 @@ export function inputFacts(probe:any){
    ...(s.side_data_list?.some((d:any)=>d.side_data_type==='Display Matrix')||s.tags.rotate&&Number(s.tags.rotate)!==0?['orientation']:[])])};
 }
 /** MOV uses the existing full-transcode executor only; no new copy/remux admission. */
+// SDR P3-D65 with an explicit BT.709 or SMPTE 170M matrix and BT.709 transfer only.
+export function p3MovSdr(v:any){
+ return v?.codec_name==='h264'&&v.field_order==='progressive'&&
+  ((v.pix_fmt==='yuvj420p'&&v.color_range==='pc')||(v.pix_fmt==='yuv420p'&&v.color_range==='tv'))&&
+  v.color_primaries==='smpte432'&&['bt709','smpte170m'].includes(v.color_space)&&
+  v.color_transfer==='bt709'&&ordinarySdr(v);
+}
 export function movInputIssue(filename:string,probe:any,hdr?:HdrNormalizationPlan):string|undefined {
  if(!/\.mov$/i.test(filename))return;
  const f=probe?.inputFacts;if(f?.version!==INPUT_FACTS_VERSION)return 'mov-input-facts-required';
@@ -43,7 +50,7 @@ export function movInputIssue(filename:string,probe:any,hdr?:HdrNormalizationPla
  if(!pixelConversion&&(v[0].bitDepth!==(hdr?10:8)||v[0].chroma!=='420'))return 'mov-pixel-format-unverified';
  if(geometry.plan){
   if(!['h264','hevc'].includes(v[0].codec_name)||!(v[0].field_order==='progressive'||v[0].codec_name==='hevc'&&!v[0].field_order&&probe.inputPictureStructure==='frame-sequence'))return 'mov-oriented-decoder-scan-unverified';
-  if(!hdr&&(!rangeOnlySdr&&v[0].color_range!=='tv'||[v[0].color_space,v[0].color_primaries,v[0].color_transfer].some(value=>value!=='bt709'&&!(rangeOnlySdr&&value===undefined))))return 'mov-oriented-sdr-color-unverified';
+  if(!hdr&&!(p3MovSdr(video)&&p3MovSdr(v[0]))&&(!rangeOnlySdr&&v[0].color_range!=='tv'||[v[0].color_space,v[0].color_primaries,v[0].color_transfer].some(value=>value!=='bt709'&&!(rangeOnlySdr&&value===undefined))))return 'mov-oriented-sdr-color-unverified';
   const nominal=headerFrameRate(v[0].r_frame_rate),average=headerFrameRate(v[0].avg_frame_rate);
   if(!nominal||!average||!hdr&&(nominal>30.001||average>31)&&!avcHighRateCandidate(probe)&&probe.movDisplayHeader?.version!==1)return 'mov-oriented-temporal-rate-unverified';
  }

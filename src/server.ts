@@ -162,6 +162,7 @@ async function body(req: IncomingMessage, limit = 1024 * 1024) {
   return Buffer.concat(chunks).toString();
 }
 function localAddress() {
+  if (process.env.PT3_BIND_LOOPBACK==='1') return '127.0.0.1';
   if (settings.interfaceAddress) return settings.interfaceAddress;
   try {
     for (const entries of Object.values(networkInterfaces())) for (const x of entries || []) if (x.family === "IPv4" && !x.internal && isPrivateAddress(x.address)) return x.address;

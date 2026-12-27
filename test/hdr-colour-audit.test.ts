@@ -96,3 +96,25 @@ test('absent opening evidence and sustained loss fail closed independently from 
  assert.throws(()=>runtime.checkOutput(10),/unavailable for more than 5 seconds/);
  assert.equal(runtime.summary().abnormal,0);
 });
+
+test('hex-prefixed showinfo contexts preserve frame ownership and colour checks',()=>{
+ const audit=new HdrDecodedAudit(plan);
+ const mac='[Parsed_showinfo_2 @ 0x7746c0b6c0] ';
+ audit.push(header(0,'yuv420p10le').replace(prefix,mac));
+ audit.push(mac+first+' '+second);
+ audit.push(header(1,'yuv420p10le').replace(prefix,mac));
+ audit.push(mac.replace('c0]','c1]')+first+' '+second);
+ assert.deepEqual(audit.finish(),{normal:1,abnormal:0,indeterminate:1});
+});
+
+import {HDR_VT_RECIPE} from '../src/hdr-jit-pipeline.js';
+test('VideoToolbox colour evidence requires original dimensions and P010',()=>{
+ const audit=new HdrDecodedAudit(plan,HDR_VT_RECIPE);
+ audit.push(header(0,'p010le'));audit.push(prefix+first+' '+second);
+ assert.equal(audit.finish().normal,1);
+ const wrong=new HdrDecodedAudit(plan,HDR_VT_RECIPE);
+ wrong.push(header(0,'p010le','1920x1080'));
+ wrong.push(prefix+first+" "+second);assert.equal(wrong.summary().abnormal,1);
+ wrong.push(header(1,"p010le","1920x1080"));
+ assert.throws(()=>wrong.push(prefix+first+' '+second));
+});

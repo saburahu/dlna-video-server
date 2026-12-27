@@ -125,3 +125,18 @@ test('SDR trial matches verified geometry and pixel facts independently of API',
   assert.equal(sdrResizeTrialSurface({...facts,...x}),undefined);
  }
 });
+
+import {HDR_VT_RECIPE} from '../src/hdr-jit-pipeline.js';
+import {jitEncoderArguments} from '../src/jit-video-arguments.js';
+test('VideoToolbox transfers full-size P010 before the shared HLG audit and leaves audio and output intact',()=>{
+ const plan=hdrNormalizationPlan(probe)!;
+ const host={ready:true,acceleration:HDR_VT_RECIPE} as const;
+ assert.equal(selectHdrAcceleration(host,plan,'60000/1001'),HDR_VT_RECIPE);
+ assert.equal(selectHdrAcceleration(host,{...plan,input:{...plan.input,transfer:'smpte2084'}},undefined),undefined);
+ assert.equal(hdrHostCapability(JSON.stringify({...host,unified:true}))?.acceleration,undefined);
+ const base=jitArguments('source.mov',2989,10,undefined,undefined,undefined,{receiverCfr:COMMON_AVC_CFR,hdrNormalization:plan});
+ const args=jitEncoderArguments(base,{kind:'hdr',acceleration:HDR_VT_RECIPE});
+ assert.deepEqual(args.slice(args.indexOf('-i')-4,args.indexOf('-i')),['-hwaccel','videotoolbox','-hwaccel_output_format','videotoolbox_vld']);
+ assert.equal(args[args.indexOf('-vf')+1],'hwdownload,format=p010le,'+base[base.indexOf('-vf')+1]);
+ assert.deepEqual(args.slice(args.indexOf('-vf')+2),base.slice(base.indexOf('-vf')+2));
+});

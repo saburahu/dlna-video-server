@@ -59,6 +59,7 @@ export async function openMediaIndex(directory:string) {
  if(version===2){db.exec('BEGIN IMMEDIATE');initializeFolders(db);db.exec("UPDATE state SET value=3 WHERE key='version'; COMMIT");}
  else if(version!==3){db.close();throw Error('Unsupported catalog schema');}
  db.exec('CREATE INDEX IF NOT EXISTS media_probe ON media(availability,probe_status,probe_retry_at,path_key)');
+ db.exec("CREATE INDEX IF NOT EXISTS media_new_headers ON media(path_key) WHERE availability='available' AND probe_status='pending' AND metadata IS NULL");
  return new MediaIndex(db);
  }catch(error){try{db.close();}catch{}throw error;}
 }
@@ -91,6 +92,10 @@ export class MediaIndex {
  probeFailures(){return Number(this.db.prepare("SELECT count(*) n FROM media WHERE availability='available' AND probe_status='failed'").get()!.n);}
  probeQueue(now=Date.now()){
   return Number(this.db.prepare("SELECT count(*) n FROM media WHERE availability='available' AND (probe_status='pending' OR (probe_status='failed' AND probe_attempts<3 AND probe_retry_at<=?))").get(now)!.n);
+ }
+ nextHeader(){
+  const r=this.db.prepare("SELECT * FROM media WHERE availability='available' AND probe_status='pending' AND metadata IS NULL ORDER BY path_key LIMIT 1").get();
+  return r?row(r):undefined;
  }
  nextProbe(now=Date.now()){
   const r=this.db.prepare("SELECT * FROM media WHERE availability='available' AND (probe_status='pending' OR (probe_status='failed' AND probe_attempts<3 AND probe_retry_at<=?)) ORDER BY path_key LIMIT 1").get(now);return r?row(r):undefined;
@@ -138,7 +143,7 @@ export class MediaIndex {
   this.db.exec(`UPDATE media SET probe_status='pending',probe_attempts=0
    WHERE availability='available' AND container='mov' AND probe_status='ready'
     AND CASE WHEN json_valid(metadata) THEN
-     (coalesce(json_extract(metadata,'$.movDisplayHeader.version'),0)<1 OR json_extract(metadata,'$.movDisplayHeader.issue')='clean-aperture-unverified' OR ((json_extract(metadata,'$.movDisplayHeader.audioFacts') IS NULL OR EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') a WHERE json_extract(a.value,'$.codec_type')='audio' AND json_extract(a.value,'$.id') IS NULL)) AND (SELECT count(*) FROM json_each(metadata,'$.streams') a WHERE json_extract(a.value,'$.codec_type')='audio')>1))
+     (coalesce(json_extract(metadata,'$.movDisplayHeader.version'),0)<1 OR json_extract(metadata,'$.movDisplayHeader.issue')='clean-aperture-unverified' OR (json_extract(metadata,'$.movDisplayHeader.issue')='aperture-dimensions-unverified' AND json_extract(metadata,'$.movDisplayHeader.apertureChecked') IS NULL) OR ((json_extract(metadata,'$.movDisplayHeader.audioFacts') IS NULL OR EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') a WHERE json_extract(a.value,'$.codec_type')='audio' AND json_extract(a.value,'$.id') IS NULL)) AND (SELECT count(*) FROM json_each(metadata,'$.streams') a WHERE json_extract(a.value,'$.codec_type')='audio')>1))
      AND (EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s, json_each(s.value,'$.side_data_list') d
       WHERE json_extract(s.value,'$.codec_type')='video' AND json_extract(d.value,'$.side_data_type')='Display Matrix')
      OR EXISTS(SELECT 1 FROM json_each(metadata,'$.streams') s
@@ -164,11 +169,11 @@ export class MediaIndex {
    return {entries,total,updateId};
   }finally{this.db.exec('COMMIT');}
  }
- setMetadata(id:string,fingerprint:Fingerprint,metadata:unknown,durationSeconds:number){
+ setMetadata(id:string,fingerprint:Fingerprint,metadata:unknown,durationSeconds:number,deferCadence=false){
   if(!Number.isFinite(durationSeconds)||durationSeconds<0||(durationSeconds===0&&this.get(id)?.container!=='webp'))throw Error('Invalid duration');
   this.db.exec('BEGIN IMMEDIATE');try{
-  const result=this.db.prepare("UPDATE media SET metadata=?,duration=?,updated_at=?,probe_status='ready',probe_error=NULL WHERE id=? AND analysis_key=? AND availability='available' AND (metadata IS NOT ? OR duration IS NOT ? OR probe_status!='ready')")
-   .run(JSON.stringify(metadata),durationSeconds,new Date().toISOString(),id,catalogSourceKey(fingerprint),JSON.stringify(metadata),durationSeconds);
+  const result=this.db.prepare("UPDATE media SET metadata=?,duration=?,updated_at=?,probe_status=?,probe_error=NULL,probe_attempts=CASE WHEN ? THEN 0 ELSE probe_attempts END WHERE id=? AND analysis_key=? AND availability='available' AND (metadata IS NOT ? OR duration IS NOT ? OR probe_status!='ready')")
+   .run(JSON.stringify(metadata),durationSeconds,new Date().toISOString(),deferCadence?'pending':'ready',Number(deferCadence),id,catalogSourceKey(fingerprint),JSON.stringify(metadata),durationSeconds);
   if(result.changes)this.bump();
   this.db.exec('COMMIT');return Number(result.changes)>0;
   }catch(error){this.db.exec('ROLLBACK');throw error;}

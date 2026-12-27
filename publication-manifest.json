@@ -134,6 +134,7 @@
     "packaging/release-notes/0.6.3.md",
     "packaging/release-notes/0.6.4.md",
     "packaging/release-notes/0.6.5.md",
+    "packaging/release-notes/0.7.0.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/retire-pcr.mjs",
@@ -241,6 +242,7 @@
     "src/jit-failures.ts",
     "src/jit-head-preparation.ts",
     "src/jit-input-video.ts",
+    "src/jit-opening.ts",
     "src/jit-picture-validation.ts",
     "src/jit-request-queue.ts",
     "src/jit-seek.ts",
@@ -377,6 +379,7 @@
     "test/camera-store.test.ts",
     "test/camera-temporal-fields.test.ts",
     "test/catalog-background.test.ts",
+    "test/catalog-headers-first.test.ts",
     "test/catalog-jit-candidate.test.ts",
     "test/client-contract-diagnostics.test.ts",
     "test/client-discovery-renewal.test.ts",
@@ -445,6 +448,7 @@
     "test/jit-family-trial.test.ts",
     "test/jit-input-video.test.ts",
     "test/jit-main-muxrate.test.ts",
+    "test/jit-opening.test.ts",
     "test/jit-picture-validation.test.ts",
     "test/jit-production-clock-boundary.test.ts",
     "test/jit-request-queue.test.ts",
@@ -572,7 +576,7 @@
         "DBR-T1010",
         "X9900R"
       ],
-      "sha256": "c60e36ba59ea0bf9fe06e7b4973c27060d93828bcca3c3cf697206769ab399ed"
+      "sha256": "96be267e0bddc1637a018ea8e2e783111eb2aa785890c8e86e1a2ba19f79d9d0"
     },
     "CHANGELOG.md": {
       "models": [
@@ -580,7 +584,7 @@
         "X9900R",
         "ZP2"
       ],
-      "sha256": "b331e4519f5374cb61daeb2745db7210d1aa8bc7767419e4ed4bcbb22264eb0a"
+      "sha256": "d5435012e7dc290eea1c8db2c03cdeef2b6ebc6929d268f74f01e0094b72cdd7"
     },
     "docs/PROGRAMME-TIMELINE.md": {
       "models": [

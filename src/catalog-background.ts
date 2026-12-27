@@ -1,5 +1,5 @@
 import {hdrNormalizationPlan} from './hdr-normalization.js';
-import {inputFacts} from './input-facts.js';
+import {INPUT_FACTS_VERSION,inputFacts} from './input-facts.js';
 import {observeOpeningCadence, cadenceCandidate, needsCadenceRefresh, needsMpeg2CadenceDetail, needsMpeg2FieldDetail, type DisplayCadenceEvidence} from './display-cadence.js';
 import {sourceProtection} from './source-protection.js';
 import {inspectWebp} from './webp-metadata.js';
@@ -7,7 +7,7 @@ import {installedWebpDecoder} from './image-delivery.js';
 import path from 'node:path';
 import {stat} from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import {openMediaIndex,type CatalogRow,type MediaIndex} from './media-catalog-index.js';
+import {catalogSourceKey,openMediaIndex,type CatalogRow,type MediaIndex} from './media-catalog-index.js';
 import {inspectJitMetadata} from './experimental-jit.js';
 import {readShadowJson,saveShadowJson} from './playback-shadow-store.js';
 import {DiagnosticLog} from './diagnostic-log.js';
@@ -19,6 +19,19 @@ export interface RecordingScanState {file:string;size:number;mtimeMs:number}
 export function compactCatalogProbe(probe:any){
  const fields=['index','id','codec_type','codec_name','codec_tag_string','aacLcConfig','aacLcClockIssue','audioGapPadding','aacOpeningClockChecked','sample_fmt','start_pts','duration_ts','profile','level','coded_width','coded_height','width','height','pix_fmt','field_order','channels','channel_layout','sample_rate','time_base','r_frame_rate','avg_frame_rate','start_time','duration','tags','disposition','sample_aspect_ratio','display_aspect_ratio','bits_per_raw_sample','color_range','color_space','color_transfer','color_primaries','side_data_list'];
  return {movPresentation:probe.movPresentation,movDisplayHeader:probe.movDisplayHeader,inputFacts:inputFacts(probe),colorMetadataVersion:2,...(sourceProtection(probe)?{protection:sourceProtection(probe)}:{}),format:{duration:probe.format?.duration,format_name:probe.format?.format_name,start_time:probe.format?.start_time,size:probe.format?.size,bit_rate:probe.format?.bit_rate,tags:Object.fromEntries(['major_brand','minor_version','compatible_brands','creation_time'].filter(k=>probe.format?.tags?.[k]!==undefined).map(k=>[k,probe.format.tags[k]]))},executionDecoders:probe.executionDecoders,inputPictureStructure:probe.inputPictureStructure,inputPictureStructureEvidence:probe.inputPictureStructureEvidence,displayCadence:probe.displayCadence,streams:(probe.streams??[]).map((s:any)=>Object.fromEntries(fields.filter(k=>s[k]!==undefined).map(k=>[k,s[k]])))};
+}
+// "pending" alone also describes old rows queued for header migration.
+// Version only the intermediate compact payload, in the same SQL update as
+// its source key check. A completed payload has no such version.
+const DEFERRED_HEADER_VERSION=1;
+function reusableHeader(row:CatalogRow){
+ if(row.probeStatus!=='pending'&&row.probeStatus!=='failed')return false;
+ const m=row.metadata as ReturnType<typeof compactCatalogProbe>&{deferredHeaderVersion?:number};
+ return m?.deferredHeaderVersion===DEFERRED_HEADER_VERSION&&
+  m.colorMetadataVersion===2&&m.inputFacts?.version===INPUT_FACTS_VERSION&&
+  Array.isArray(m.streams)&&m.streams.length===m.inputFacts.streams?.length&&
+  Number(m.format?.duration)===row.durationSeconds&&Number(m.format?.duration)>0&&
+  needsCadenceRefresh(m);
 }
 function waitForObservation<T>(work:Promise<T>,signal:AbortSignal){
  return new Promise<T>((resolve,reject)=>{
@@ -40,6 +53,36 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
  let previousTs:RecordingScanState[]=[];
  let activeProbe:{row:CatalogRow;controller:AbortController;promise:Promise<DisplayCadenceEvidence|undefined>}|undefined;
  const demand=new Map<string,number>();
+ // Replace only the requesting client's page. The closure belongs to that
+ // Browse, so a late response cannot put an older page back in front.
+ const pages=new Map<string,Set<string>>();
+ function beginPage(client:string,metadata=false){
+  const page=metadata?new Set(pages.get(client)):new Set<string>();
+  pages.delete(client);
+  pages.set(client,page);
+  if(pages.size>8)pages.delete(pages.keys().next().value!);
+  return (ids:string[])=>{
+   if(pages.get(client)!==page)return;
+   const ordered=metadata?[...ids,...page]:ids;
+   page.clear();
+   for(const id of ordered){page.add(id);if(page.size===200)break;}
+  };
+ }
+ function visibleHeader(index:MediaIndex){
+  for(const [client,page] of [...pages].reverse()){
+   for(const id of page){
+    page.delete(id);
+    const r=index.get(id);
+    if(r?.availability!=='available'||r.probeStatus!=='pending'||r.metadata)continue;
+    // Round-robin between active clients, without duplicating jobs.
+    const rest=[...pages].filter(([key])=>key!==client);
+    pages.clear();pages.set(client,page);
+    for(const [key,ids] of rest)pages.set(key,ids);
+    for(const other of pages.values())other.delete(id);
+    return r;
+   }
+  }
+ }
  let lastCadenceFailure:'error'|'timeout'|undefined;
  let progress:{revision:number;counts:Record<ReturnType<typeof cadenceState>,number>}|undefined;
  function cadenceState(r:CatalogRow|undefined):'image'|'ineligible'|'pending'|'error'|'timeout'|'low'|'high'|'unknown'|'absent'{
@@ -76,7 +119,7 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
    provisional:!stats.lastScanCompletedAt||stats.scanState==='scanning'||stats.scanState==='partial',
    pausedForPlayback:!!dependencies.busy?.(),updatedAt:new Date().toISOString()};
  }
- const stats={running:false,queued:0,active:0,maxConcurrent:0,probed:0,cacheHits:0,failed:0,scans:0,metadataUpdateMs:0,lastError:null as string|null,
+ const stats={running:false,queued:0,active:0,maxConcurrent:0,probed:0,cacheHits:0,headerReuses:0,failed:0,scans:0,metadataUpdateMs:0,lastError:null as string|null,
   scanState:'idle',scanIntervalMs:DEFAULT_SCAN_INTERVAL_MS,automaticEnabled:false,lastScanStartedAt:null as string|null,lastScanCompletedAt:null as string|null,
   tsCount:0,lastScan:null as null|{added:number;updated:number;deleted:number;unchanged:number;failedPaths:string[];elapsedMs:number;publicationMs:number;foldersChanged:boolean},deferredReason:null as string|null};
  const policy=()=>readShadowJson<AutomaticCatalogPolicy>(path.join(directory,'automatic.json'));
@@ -104,9 +147,13 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
   stats.queued=db.probeQueue();
   if(closed||skipProbe||(requested>completed&&skipProbeThrough>=requested)||!p?.enabled||dependencies.busy?.()||!stats.queued)return;
   if(activeProbe||demand.size)return;
-  const r=db.nextProbe();if(r)await startProbe(db,r,false).catch(()=>{});
+  // On large imports publish headers first. A HEAD/GET may immediately
+  // take over the second phase using the existing priority observer.
+  const batch=stats.queued>16&&!!observeCadence;
+  const r=visibleHeader(db)??(batch?db.nextHeader():undefined)??db.nextProbe();
+  if(r)await startProbe(db,r,false,false,false,batch&&!r.metadata).catch(()=>{});
  }
- function startProbe(index:MediaIndex,r:CatalogRow,priority:boolean,refineMpeg2=false,refineFields=false){
+ function startProbe(index:MediaIndex,r:CatalogRow,priority:boolean,refineMpeg2=false,refineFields=false,headersFirst=false){
   const revision=index.updateId;
   assert.ok(!closed&&!activeProbe&&index.probeStarted(r),'Cannot start catalog observation');
   updateProgress(index,r,revision,r.objectId);
@@ -117,14 +164,19 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
   const fp={path:r.path,size:r.size,mtimeMs:r.mtimeMs};
   const promise=(async()=>{
    try{
-    const result=priority?{probe:r.metadata,cacheHit:true}:r.container==='webp'
+    assert.equal(catalogSourceKey(fp),r.analysisKey,'Catalog fingerprint mismatch');
+    const deferred=reusableHeader(r);
+    // A pending migration must refresh the source even on foreground demand.
+    const reuse=deferred||priority&&r.probeStatus==='ready';
+    const result=reuse?{probe:r.metadata,cacheHit:false}:r.container==='webp'
      ?{probe:{image:await inspectWebp(r.path,ctl.signal),imageDecoderAvailable:await installedWebpDecoder()},cacheHit:false}
      :await probe(directory,fp,ctl.signal);
     const stored=r.metadata as {displayCadence?:DisplayCadenceEvidence}|undefined;
     const previous=stored?.displayCadence?.version===1?stored.displayCadence:undefined;
     const retry=priority&&previous?.retryAfter!==undefined;
     let cadence=previous;
-    if(retry||needsCadenceRefresh(result.probe)){
+    const defer=headersFirst&&needsCadenceRefresh(result.probe);
+    if(!defer&&(retry||needsCadenceRefresh(result.probe))){
      cadence=await observeCadence?.(r.path,ctl.signal,hdrNormalizationPlan(result.probe)?.sampleFromPts?32:96,priority?6000:3000);
      if(cadence?.failure&&!retry)cadence={...cadence,retryAfter:Date.now()+cadenceRetryMs};
     }else if(refineFields&&previous&&needsMpeg2FieldDetail(previous)){
@@ -141,13 +193,15 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
     ctl.signal.throwIfAborted();
     assert.ok(current.isFile()&&current.size===r.size&&current.mtimeMs===r.mtimeMs,'Source changed during metadata probe');
     const began=performance.now(),metadata=r.container==='webp'?result.probe:
-      priority?{...result.probe,displayCadence:cadence}:compactCatalogProbe({...result.probe,displayCadence:cadence});
+      reuse?{...result.probe,displayCadence:cadence}:compactCatalogProbe({...result.probe,displayCadence:cadence});
     const before=index.get(r.objectId),revision=index.updateId;
-    const saved=index.setMetadata(r.objectId,fp,metadata,r.container==='webp'?0:Number(metadata.format.duration));
+    if(defer)metadata.deferredHeaderVersion=DEFERRED_HEADER_VERSION;
+    else if(reuse)delete metadata.deferredHeaderVersion;
+    const saved=index.setMetadata(r.objectId,fp,metadata,r.container==='webp'?0:Number(metadata.format.duration),defer);
     updateProgress(index,before,revision,r.objectId);
     if(cadence?.failure)lastCadenceFailure=cadence.failure;
-    stats.metadataUpdateMs+=performance.now()-began;stats.probed++;if(result.cacheHit)stats.cacheHits++;
-    trace('CATALOG_METADATA',{sourceId:r.objectId,cacheHit:result.cacheHit,saved,priority,cadence,updateId:index.updateId});
+    stats.metadataUpdateMs+=performance.now()-began;stats.probed++;if(result.cacheHit)stats.cacheHits++;if(deferred)stats.headerReuses++;
+    trace('CATALOG_METADATA',{sourceId:r.objectId,cacheHit:result.cacheHit,headerReused:deferred,saved,priority,cadence,updateId:index.updateId});
     if(priority||cadence)assert.ok(saved,'Catalog source changed during observation');
     return cadence;
    }catch(error){
@@ -228,7 +282,7 @@ export function createCatalogBackground(directory:string,folders:()=>string[],tr
   job=(async()=>{let first=true;while(!closed&&(first||completed<requested)){first=false;const ticket=requested;await cycle(ticket>completed,ticket>completed&&ticket<=skipProbeThrough);completed=ticket;}})().catch(error=>{completed=requested;stats.lastError=String(error);stats.scanState=closed?'stopped':'failed';trace('CATALOG_BACKGROUND_ERROR',{error:String(error)});throw error;}).finally(()=>{job=undefined;});return wait(job);}
  async function tick(){await run().catch(()=>{});if(!closed){const p=await policy().catch(()=>undefined);timer=setTimeout(tick,stats.queued?Math.max(20,p?.probeGapMs??100):1000);timer.unref();}}
  return {start(){if(!closed&&!timer&&!job)void tick();},runOnce:(forceScan=false)=>run(forceScan),scanNow:()=>run(true,true),
-  prioritize,cadenceProgress,
+  prioritize,cadenceProgress,beginPage,
   async configureInterval(seconds:number){if(!Number.isSafeInteger(seconds)||seconds<30||seconds>86400)throw Error('Scan interval must be 30..86400 seconds');const p=await policy();await saveShadowJson(path.join(directory,'automatic.json'),{enabled:true,...p,scanIntervalMs:seconds*1000});stats.scanIntervalMs=seconds*1000;},
   status:()=>{const queued=db?.probeQueue()??stats.queued,metadataFailed=db?.probeFailures()??0;return {...stats,queued,metadataFailed,
    metadataState:stats.active?'analyzing':queued?(!stats.automaticEnabled?'paused':dependencies.busy?.()?'deferred':'pending'):metadataFailed?'failed':'complete',

@@ -1,12 +1,14 @@
 import {jitPlaybackProbe} from './mov-audio-selection.js';
 import assert from 'node:assert/strict';
 import {displayGeometry} from './display-geometry.js';
-import {HDR_AMF_RECIPE,HDR_VULKAN_RECIPE,hdrColourTool,requireHdrColourTool,type HdrAcceleration} from './hdr-jit-pipeline.js';
+import {HDR_VT_RECIPE,HDR_AMF_RECIPE,HDR_VULKAN_RECIPE,hdrColourTool,requireHdrColourTool,type HdrAcceleration} from './hdr-jit-pipeline.js';
 import {ffmpeg} from './prepare-executor.js';
 import {observedProgressive60Cadence} from './display-cadence.js';
 
+export {HDR_VT_RECIPE};
 export interface HdrHostCapability {
  ready:boolean;
+ hlgOnly?:true;
  acceleration?:HdrAcceleration;
  singleProcessCompatibility?:true;
 }
@@ -18,8 +20,11 @@ export function hdrHostCapability(value=process.env.PT3_HDR_RUNTIME_DIAGNOSTIC,c
   // Standalone split FFmpeg installations still need the separate colour worker.
   const single=report?.ready===true&&report.gpuChecked===true&&hdrColourTool()===ffmpeg()&&compatibility!=='two-process';
   if(report?.unified===true&&typeof report.ready==='boolean')
-   return {ready:report.ready,...(single?{singleProcessCompatibility:true as const}:{}),...(report.ready&&(report.acceleration===HDR_AMF_RECIPE||report.acceleration===HDR_VULKAN_RECIPE)?{acceleration:report.acceleration}:{})};
+   return {ready:report.ready,...(report.hlgOnly===true?{hlgOnly:true as const}:{}),...(single?{singleProcessCompatibility:true as const}:{}),...(report.ready&&(report.acceleration===HDR_AMF_RECIPE||report.acceleration===HDR_VULKAN_RECIPE||single&&report.acceleration===HDR_VT_RECIPE)?{acceleration:report.acceleration}:{})};
  }catch { /* An older or standalone launcher has no trusted readiness result. */ }
+}
+export function hdrHostRejects(host:HdrHostCapability|undefined,plan:HdrNormalizationPlan|undefined){
+ return !!plan&&(host?.ready===false||host?.hlgOnly===true&&plan.input.transfer!=='arib-std-b67');
 }
 export const HDR_HOST_UNAVAILABLE='hdr-host-unavailable';
 
@@ -37,6 +42,8 @@ export function hdrExecutionRoute(host:HdrHostCapability|undefined,plan:HdrNorma
  if(!host)return compatibility('host-capability-unavailable');
  if(!host.ready)return compatibility('host-not-ready');
  const accelerated=(acceleration:HdrAcceleration):HdrExecutionRoute=>({acceleration,recipe:acceleration,reason:'input-within-probed-route-scope'});
+ if(host.acceleration===HDR_VT_RECIPE&&plan.input.transfer==='arib-std-b67'&&plan.input.width<=3840&&plan.input.height<=2160)
+  return accelerated(HDR_VT_RECIPE);
  if(host.acceleration===HDR_VULKAN_RECIPE)
   return plan.input.width<=3840?accelerated(HDR_VULKAN_RECIPE):compatibility('vulkan-width-outside-verified-range');
  if(host.acceleration===HDR_AMF_RECIPE){

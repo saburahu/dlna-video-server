@@ -152,7 +152,7 @@ for (const override of [undefined,'auto','quantized-evidence-v1'] as const) test
  const service=createExperimentalJit(f.dir,(_category,detail)=>{const stage=detail as any;if(stage.stage==='TIMING_POLICY')choices.push(stage.detail);}, {inspect:async()=>({cacheHit:true,probe:{format:{duration:'1798.195'}}}),
   devices:async()=>[{remoteIp:'127.0.0.1',descriptionUrl:'http://test',controlUrl:'http://test',deviceId:'uuid:test'}],capability:async()=>f.policy.capabilities[0],
   timing:async(_d,source,target,_probe,mode,options)=>{calls++;return {version:'test',key:'test-'+mode,sourceFingerprint:source,targetTimingFingerprint:snapshotHash(JSON.stringify(target)),mode:mode??'auto',assessment:{},cacheHit:false,...(mode!=='original'&&!options?.cacheOnly?{clock}:{})};},
-  createRuntime:async(config,runtime)=>{starts++;if(starts===1){assert.deepEqual(config.experimentalClock,clock);assert.deepEqual(runtime!.timingAuthorization!.clock,clock);}else assert.equal(config.experimentalClock,undefined);
+  createRuntime:async(config,runtime)=>{assert.equal(config.startupSeconds,1.5);starts++;if(starts===1){assert.deepEqual(config.experimentalClock,clock);assert.deepEqual(runtime!.timingAuthorization!.clock,clock);}else assert.equal(config.experimentalClock,undefined);
    return {server:createServer(),status:()=>({state:'stopped',active:false,executors:0,maxConcurrentExecutors:1,cancellations:0,lastResult:undefined}),stop:async()=>{stops++;},handle:async(_req,res)=>{res.writeHead(200);res.end('generated');}};
   }
  });
@@ -341,4 +341,44 @@ for(const enabled of [false,true])test('normal ContentDirectory/HEAD/GET share e
  const url='http://127.0.0.1:'+(server.address() as any).port+'/'+(decorated.jit.clientBinding?'?clientBinding='+encodeURIComponent(decorated.jit.clientBinding):'');
  const head=await fetch(url,{method:'HEAD',headers:{'TimeSeekRange.dlna.org':'npt=2-'}});assert.equal(head.status,200);assert.equal(headMinimum,enabled?1407:2989);
  const get=await fetch(url);assert.equal(get.status,200);await get.text();assert.equal(selected.c.avcFrameRate,enabled?'60000/1001':undefined);assert.equal(selected.r.reference.policy.profiles[0].video.value.level,enabled?42:40);assert.equal(f.policy.policy.profiles[0].video.value.level,40);
+});
+
+for(const mode of ['same','seek','different','changed','agent'] as const)
+test('short opening retry: '+mode,{timeout:8000},async t=>{
+ const {openings}=await import('../src/jit-opening.js');
+ const f=await setup();
+ t.after(()=>fs.rm(f.dir,{recursive:true,force:true}));
+ const other={...f.entry,objectId:experimentalObjectId(path.join(f.dir,'other.mp4'))};
+ f.policy.items.push({...f.policy.items[0],objectId:other.objectId});
+ await fs.writeFile(path.join(f.dir,'jit.json'),JSON.stringify(f.policy));
+ let signal!:()=>void,starts=0;
+ const parked=new Promise<void>(resolve=>signal=resolve);
+ const service=createExperimentalJit(f.dir,()=>{},{
+  inspect:async()=>({cacheHit:true,probe:{format:{duration:'1798.195'}}}),
+  devices:async()=>[{remoteIp:'127.0.0.1',descriptionUrl:'http://test',controlUrl:'http://test',deviceId:'uuid:test'}],
+  capability:async()=>f.policy.capabilities[0],
+  createRuntime:async()=>({server:createServer(),status:()=>({state:'stopped',active:false,executors:0,maxConcurrentExecutors:1,cancellations:0,lastResult:undefined}),stop:async()=>{},
+   handle:async(_req,res)=>{
+    if(++starts>1){res.end('new');return}
+    const o=openings.get(res)!;
+    const bytes=Buffer.from('first');o.remember({bytes,mediaSeconds:0.1});
+    res.write(bytes);await new Promise<void>(resolve=>res.once('close',resolve));
+    assert(o.hold(()=>{}));signal();
+    const next=await o.resume().catch(()=>undefined);
+    if(next){await o.replay(next,1100);next.end(' continued')}
+   }})
+ });
+ const server=createServer((req,res)=>{void service.deliver(req,res,req.url==='/other'?other:f.entry)});
+ await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
+ t.after(()=>{server.closeAllConnections();server.close()});
+ const url='http://127.0.0.1:'+(server.address() as {port:number}).port;
+ const initial=await fetch(url);await initial.body!.cancel();await parked;
+ if(mode==='changed')await fs.appendFile(f.entry.fingerprint.path,'modified');
+ const headers:Record<string,string>={};
+ if(mode==='seek')headers['TimeSeekRange.dlna.org']='npt=45-';
+ if(mode==='agent')headers['User-Agent']='another client';
+ const response=await fetch(url+(mode==='different'?'/other':''),{headers});
+ if(mode==='changed'){assert.equal(response.status,503);assert.equal(starts,1);return}
+ assert.equal(await response.text(),mode==='same'?'first continued':'new');
+ assert.equal(starts,mode==='same'?1:2);
 });

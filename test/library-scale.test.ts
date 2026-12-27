@@ -64,7 +64,11 @@ test('実HTTP: 5000録画のBrowseはページ内もPCR解析しない; GETで�
     // NTFS limits links to one file; use independent generated seeds per 1000 entries.
     const seed = path.join(dir, `generated-${Math.floor(i / 1000)}.ts`);
     if (i % 1000 === 0) await fs.copyFile(fixture, seed);
-    if (i === 0) await fs.writeFile(filePath, Buffer.alloc(200 * 188)); else await fs.link(seed, filePath);
+    if (i === 0) {
+      // Keep the intentionally broken recording last even when copyFile preserves mtime.
+      await fs.writeFile(filePath, Buffer.alloc(200 * 188));
+      await fs.utimes(filePath, 1, 1);
+    } else await fs.link(seed, filePath);
     const st = await fs.stat(filePath); catalog.push({ id: i.toString(16), filePath, title: `番組${i}`, size: st.size, modified: st.mtime.toISOString(), published: true, analysis: 'ok' });
   }
   // Select the wrapped resource at the start of the last date-ordered group.

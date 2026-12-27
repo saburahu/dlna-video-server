@@ -213,15 +213,18 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
     async folderBrowse(request:BrowseInput,remote:string,baseUrl:string,renderTs:(file:string)=>Promise<string|undefined>,order?:(rows:FolderRow[])=>FolderRow[]){
       const folderBase=parseVirtual(request.objectId)?.base??request.objectId;
       if(folderBase!==FOLDER_ROOT&&!/^library\/folder(?:-item)?\/[a-f0-9]{32}$/.test(folderBase))return;
+      const prefer=background.beginPage(remote,request.metadata);
       try{
         const db=await index();if(!db?.enabled)return {didl:wrap([]),numberReturned:0,total:0};
         const root:FolderRow={id:FOLDER_ROOT,parent:'rec',root_id:'',name:'フォルダ別',sort_key:'',kind:'folder',children:db.folders.count(FOLDER_ROOT)};
         const object=db.folders.browseGet(request.objectId);
         const page=request.metadata?{rows:object?[object]:[],total:object?1:0}:object?.kind==='folder'?db.folders.browsePage(object.id,request.start,request.count,order):{rows:[],total:0};
-        const items=await Promise.all(page.rows.map(async r=>{
+        const rows=page.rows.map(r=>r.source_id?.startsWith('experimental/item/')?db.get(r.source_id):undefined);
+        prefer(rows.flatMap(row=>row?.availability==='available'&&!row.metadata?[row.objectId]:[]));
+        const items=await Promise.all(page.rows.map(async (r,i)=>{
           if(r.kind==='folder')return folderContainer(r);
           if(r.source_id!.startsWith('item:'))return folderAlias(await renderTs(r.source_path!)??`<item id="unavailable" parentID="all" restricted="1"><dc:title>${escapeXml(r.name)}</dc:title><upnp:class>object.item.videoItem</upnp:class></item>`,r);
-          const row=db.get(r.source_id!);if(!row||row.availability!=='available')return '';
+          const row=rows[i];if(!row||row.availability!=='available')return '';
           const entry={...indexedExperimentalEntry(row),objectId:row.objectId.replace('/item/','/catalog-item/')};
           const checked=await currentEntries({version:CATALOG_VERSION,enabled:true,generatedAt:'index',entries:[entry]},{objectId:entry.objectId,start:0,count:1,metadata:true},remote);
           return folderAlias(await integrationEnabled()?await renderLibrary(checked.entries[0],baseUrl,remote):libraryItem({...checked.entries[0],jit:undefined},baseUrl),r);
@@ -230,15 +233,17 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
       }catch(error){trace('FOLDER_BROWSE_ERROR',{error:String(error)});return {didl:wrap([]),numberReturned:0,total:0};}
     },
     async libraryBrowse(request:BrowseInput,remote:string,baseUrl:string,legacy:(start:number,count:number,metadata:boolean,objectId?:string)=>BrowsePage&{position?:number}){
-      if(!await integrationEnabled())return;
       const base=parseVirtual(request.objectId)?.base??request.objectId;
       if(!LIBRARY_VIEWS.has(base)&&base!=='rec'&&!base.startsWith('library/item/')&&!base.startsWith('item:'))return;
+      const prefer=background.beginPage(remote,request.metadata);
+      if(!await integrationEnabled())return;
       try{
         const db=await index();if(!db?.enabled)return;const revision=(await integrationEnabled.revision()+await jit.revision()+1)>>>0,tsTotal=legacy(0,1,false,'all').total,projection=new VirtualChildren('all',0,tsTotal+db.count()),updateId=(db.updateId+revision)>>>0;
         const parentXml=(xml:string,parent:string)=>xml.replace(/parentID="[^"]*"/,'parentID="'+parent+'"');
         if(base.startsWith('item:')){if(!request.metadata)return;const raw=legacy(0,1,true,base),parent=projection.parent('media',raw.position??-1);return {...raw,didl:parent?parentXml(raw.didl,parent):raw.didl,updateId};}
         if(base.startsWith('library/item/')){
           const e=request.metadata?await lookup(base.replace('library/item/','experimental/catalog-item/')):undefined,checked=e?await currentEntries({version:CATALOG_VERSION,enabled:true,generatedAt:'index',entries:[e]},{objectId:e.objectId,start:0,count:1,metadata:true},remote):undefined,entry=checked?.entries[0],position=db.position(base.replace('library/item/','experimental/item/'));
+          if(entry&&!entry.lightweightProbe)prefer([entry.objectId.replace('/catalog-item/','/item/')]);
           const xml=entry?await renderLibrary(entry,baseUrl,remote):'';return {didl:wrap(xml?[parentXml(xml,projection.parent('media',tsTotal+(position??-tsTotal-1))??'all')]:[]),numberReturned:entry?1:0,total:entry?1:0,updateId};
         }
         if(base==='rec'){
@@ -250,6 +255,7 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
         const first=logical.children.find(c=>c.kind==='entry'),start=first?.kind==='entry'?first.index:0,plan=libraryPagePlan(start,logical.children.length,tsTotal);
         if(!logical.children.length)return {didl:wrap([]),numberReturned:0,total:logical.total,updateId};
         const ts=plan.tsCount?legacy(plan.tsStart,plan.tsCount,false,'all'):{didl:wrap([]),numberReturned:0,total:tsTotal},page=plan.catalogCount?db.page(plan.catalogStart,plan.catalogCount):{entries:[],total:db.count(),updateId:db.updateId};
+        prefer(page.entries.filter(row=>!row.metadata).map(row=>row.objectId));
         const entries=page.entries.map(r=>({...indexedExperimentalEntry(r),objectId:r.objectId.replace('/item/','/catalog-item/')})),checked=await currentEntries({version:CATALOG_VERSION,enabled:true,generatedAt:'index',entries},{objectId:'experimental',start:0,count:0,metadata:false},remote),items=await Promise.all(checked.entries.map(async e=>renderLibrary(e,baseUrl,remote)));
         const result=combineLibraryPage(ts,items,logical.total,updateId);return {...result,didl:result.didl.replace(/parentID="all"/g,'parentID="'+request.objectId+'"')};
       }catch(error){trace('LIBRARY_BROWSE_ERROR',{error:String(error)});return {didl:wrap([]),numberReturned:0,total:0};}
@@ -332,6 +338,7 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
       }
       if (request.objectId !== '0' && request.objectId !== 'experimental' && !request.objectId.startsWith('experimental/')) return undefined;
       try {
+        const prefer=request.objectId.startsWith('experimental')?background.beginPage(remoteIp,request.metadata):undefined;
         let original = await load();const db=await index();let dbPage:ReturnType<MediaIndex['page']>|undefined;
         const genericView=db?.enabled&&await jit.genericView(),generic=request.objectId==='experimental/catalog'||request.objectId.startsWith('experimental/catalog-item/');
         if(generic&&!genericView)return undefined;
@@ -343,6 +350,7 @@ export function createExperimentalCatalog(directory: string, trace: (message: st
         }
         if (!original) return undefined;
         const renderRequest=dbPage?{...request,objectId:generic?'experimental':request.objectId,start:0,count:0}:request.objectId==='experimental/catalog'?{...request,objectId:'experimental'}:request;
+        prefer?.(original.entries.filter(e=>!e.lightweightProbe).map(e=>e.objectId.replace('/catalog-item/','/item/')));
         let catalog = await currentEntries(original, renderRequest, remoteIp);
         const ids=new Set((renderRequest.objectId==='experimental'&&!renderRequest.metadata?catalog.entries.slice(renderRequest.start,renderRequest.count?renderRequest.start+renderRequest.count:undefined):catalog.entries.filter(e=>e.objectId===request.objectId)).map(e=>e.objectId));
         catalog={...catalog,entries:await Promise.all(catalog.entries.map(e=>ids.has(e.objectId)?jit.decorate(e,remoteIp):e))};

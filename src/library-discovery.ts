@@ -29,6 +29,24 @@ export async function* discoverLibrary(roots:readonly string[],extensions:RegExp
    // Match the old readdir depth-first order, independent of OS enumeration.
    children.sort((a,b)=>{const x=sourcePathKey(a.folder),y=sourcePathKey(b.folder);return x<y?-1:x>y?1:0;});
    pending.push(...children.reverse());
-  }catch{state.failedPaths.push(folder);(state.failedRoots??=[]).push(root);}
+   }catch{
+   state.failedPaths.push(folder);
+   (state.failedRoots??=[]).push(root);
+   // Entries use real paths. A missing macOS root may still have an
+   // accessible aliased parent (e.g. /var -> /private/var).
+   if(process.platform==='darwin' && folder===root){
+    let parent=folder;
+    for(;;){
+     try{
+      const resolved=path.resolve(await io.realpath(parent),path.relative(parent,folder));
+      if(resolved!==folder)state.failedPaths.push(resolved);
+      break;
+     }catch{
+      if(parent===path.dirname(parent))break;
+      parent=path.dirname(parent);
+     }
+    }
+   }
+  }
  }
 }
