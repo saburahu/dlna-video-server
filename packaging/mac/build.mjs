@@ -5,6 +5,7 @@ import {execFileSync as exec} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {runtimeFiles} from '../runtime-files.mjs';
+import {macChannel} from '../release-sync.mjs';
 import {checkHost} from './start.mjs';
 
 checkHost(process.platform,process.arch,process.versions.node);
@@ -16,7 +17,9 @@ exec(process.execPath,['tools/audit-public.mjs'],{stdio:'inherit'});
 const sourceCommit=git('rev-parse','HEAD');
 const version=JSON.parse(read('package.json')).version;
 const id=version+'-'+sourceCommit.slice(0,7);
-const name='DLNA-Video-Server-Public-'+id+'-macos-arm64';
+const releaseChannel=macChannel(process.argv.slice(2));
+const publicationReady=releaseChannel==='stable';
+const name='DLNA-Video-Server-Public-'+id+(publicationReady?'':'-rc')+'-macos-arm64';
 const node=process.execPath,license=path.resolve(node,'../../LICENSE');
 assert.equal(sha(node),'83f766c7d54f39f0f8f99bf6ae4364c1db505399c2fb270155d3d975d2789c37');
 assert.equal(sha(license),'0d3371e921ea91519c5fb046f169eb2fb3ac3a9cee53d06a7e87604425dc491b');
@@ -65,7 +68,9 @@ function inventory(dir){
 }
 inventory(out);
 write('manifest.json',{version:1,productVersion:version,buildId:version+'-public-'+sourceCommit.slice(0,7),
- sourceCommit,platform:'darwin-arm64',edition:'public',releaseChannel:'rc',publicationReady:false,
+ sourceCommit,platform:'darwin-arm64',edition:'public',releaseChannel,publicationReady,
+ release:version+'-public-'+sourceCommit.slice(0,7),runtimeMode:'node-only-external-ffmpeg',
+ publicationBlockers:publicationReady?[]:['Release candidate only'],
  runtime:process.version,ffmpeg:'external-not-bundled',dependencies:components,files});
 exec('/usr/bin/zip',['-Xqr',name+'.zip',name],{cwd:'dist'});
 fs.writeFileSync(out+'.zip.sha256',sha(out+'.zip')+'  '+name+'.zip\n',{flag:'wx'});
