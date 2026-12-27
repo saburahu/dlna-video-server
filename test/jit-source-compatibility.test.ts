@@ -1,3 +1,4 @@
+import {topFieldOptions} from '../src/field-order.js';
 import test from 'node:test';import assert from 'node:assert/strict';import {promises as fs} from 'node:fs';import os from 'node:os';import path from 'node:path';import {Readable} from 'node:stream';
 import {execute,ffmpeg,ffprobe,ENCODE_RECIPE} from '../src/prepare-executor.js';
 import {inspectJitMetadata} from '../src/experimental-jit.js';import {jitArguments,newJitStats,tsPackets,normalizeJitAudio,liveTts,jpBlocks} from '../src/jit-stream.js';import {selectCompatiblePictures} from '../src/cadence-normalization.js';
@@ -6,7 +7,7 @@ for(const variant of ['mpeg2-ac3-interlaced','h264-aac-44100-mono'] as const)tes
  try{await execute(ffmpeg(),['-version'],{windowsHide:true,timeout:10000});}catch(e:any){if(e.code==='ENOENT'){t.skip('FFmpeg not installed');return;}throw e;}
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'jit-source-compat-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));const source=path.join(directory,'input.mkv'),output=path.join(directory,'output.ts');
  const interlaced=variant==='mpeg2-ac3-interlaced';
- await execute(ffmpeg(),['-v','error','-nostdin','-f','lavfi','-i',`testsrc2=size=320x240:rate=${interlaced?'60000/1001':'30000/1001'}`,'-f','lavfi','-i',`sine=sample_rate=${interlaced?48000:44100}:frequency=440`,'-t','4',...(interlaced?['-vf','tinterlace=interleave_top','-c:v','mpeg2video','-flags','+ildct+ilme','-top','1','-c:a','ac3','-ac','2']:['-c:v','libx264','-c:a','aac','-ac','1']),source],{windowsHide:true,timeout:30000,maxBuffer:1048576});
+ await execute(ffmpeg(),['-v','error','-nostdin','-f','lavfi','-i',`testsrc2=size=320x240:rate=${interlaced?'60000/1001':'30000/1001'}`,'-f','lavfi','-i',`sine=sample_rate=${interlaced?48000:44100}:frequency=440`,'-t','4',...(interlaced?['-vf','tinterlace=interleave_top','-c:v','mpeg2video','-flags','+ildct+ilme',...topFieldOptions(),'-c:a','ac3','-ac','2']:['-c:v','libx264','-c:a','aac','-ac','1']),source],{windowsHide:true,timeout:30000,maxBuffer:1048576});
  const st=await fs.stat(source),probe=(await inspectJitMetadata(directory,{path:source,size:st.size,mtimeMs:st.mtimeMs})).probe;
  assert.equal(probe.streams.find((s:any)=>s.codec_type==='audio').sample_rate,interlaced?'48000':'44100');
  const args=jitArguments(source,2989,4,undefined,undefined,undefined,{deinterlace:interlaced,resample:!interlaced,channelMix:!interlaced,aspectFit:true});args[args.indexOf('pipe:1')]=output;

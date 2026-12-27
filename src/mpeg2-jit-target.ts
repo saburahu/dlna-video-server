@@ -1,3 +1,4 @@
+import {topFieldOptions} from './field-order.js';
 import assert from 'node:assert/strict';
 import type {MediaProfileDefinition,DecisionCandidate,MediaCharacteristics} from './playback-decision.js';
 import {assertJitSource} from './jit-source-support.js';
@@ -32,7 +33,7 @@ export function mpeg2JitArguments(source:string,end:number,transforms:{deinterla
  const preroll=!!seek&&(/^wma/.test(transforms.sourceAudioCodec??'')||seek.decodeFromStart),inputStart=preroll?Math.max(0,seek!.anchor.pts/90000-.001):start;
  return ['-hide_banner','-nostdin','-v','info',...(preroll?['-copyts']:[]),...(seek&&!seek.decodeFromStart?['-ss',String(inputStart)]:[]),'-i',source,'-t',String(end-start),'-map','0:v:0','-map','0:a:0','-map_metadata','-1','-map_chapters','-1',
  '-vf','showinfo=checksum=0,'+(preroll?`trim=start=${start},setpts=PTS-${seek!.firstVideoTicks}/(90000*TB),`:'')+(transforms.deinterlace?'bwdif=mode=send_frame:parity=auto:deint=all,':'')+MPEG2_DISPLAY_FIT+',scale=1440:1080,setsar=4/3,fps=30000/1001'+(seek?':start_time=0':'')+',setfield=tff,format=yuv420p',
- '-c:v','mpeg2video','-profile:v','4','-level:v','4','-flags','+ilme+ildct','-top','1','-b:v','8000000','-maxrate:v','10000000','-bufsize:v','9781248','-g','15','-bf','2','-sc_threshold','1000000000','-threads','4',
+ '-c:v','mpeg2video','-profile:v','4','-level:v','4','-flags','+ilme+ildct',...topFieldOptions(),'-b:v','8000000','-maxrate:v','10000000','-bufsize:v','9781248','-g','15','-bf','2','-sc_threshold','1000000000','-threads','4',
  '-af',(preroll?`atrim=start=${start},asetpts=PTS-${seek!.firstVideoTicks}/(90000*TB),`:'')+`aresample=48000${transforms.reconcileAudioTimeline?':async=1':''},aformat=channel_layouts=stereo,asettb=1/48000,ashowinfo,asetpts=STARTPTS+N`,'-c:a','aac','-profile:a','mpeg2_aac_low','-aac_pns','0','-ar','48000','-ac','2','-b:a','192k',
  '-mpegts_service_id','141','-mpegts_pmt_start_pid','257','-streamid','0:320','-streamid','1:321','-mpegts_flags','+resend_headers','-pat_period','0.1','-pcr_period','50','-muxrate','12500000','-muxdelay','0.7','-avoid_negative_ts','disabled','-output_ts_offset',String(start+3003/90000),'-flush_packets','1','-f','mpegts','pipe:1'];
 }

@@ -1,3 +1,4 @@
+import {topFieldOptions} from './field-order.js';
 import assert from 'node:assert/strict';
 import {promises as fs,createReadStream} from 'node:fs';
 import path from 'node:path';
@@ -21,7 +22,7 @@ export function mpegTsTrialArguments(source:string,adts:string,out:string,second
  return ['-hide_banner','-nostdin','-n','-v','error','-i',source,'-itsoffset',String(-1024/48000),'-i',adts,'-t',String(seconds),
   '-map','0:v:0','-map','1:a:0','-map_metadata','-1','-map_chapters','-1',
   '-vf','scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,scale=1440:1080,setsar=4/3,fps=30000/1001,setfield=tff,format=yuv420p',
-  '-c:v','mpeg2video','-profile:v','4','-level:v','4','-flags','+ilme+ildct','-top','1',
+  '-c:v','mpeg2video','-profile:v','4','-level:v','4','-flags','+ilme+ildct',...topFieldOptions(),
   '-b:v','8000000','-maxrate:v','10000000','-bufsize:v','9781248','-g','15','-bf','2','-sc_threshold','1000000000','-threads','4',
   '-c:a','copy','-mpegts_service_id','141','-mpegts_pmt_start_pid','0x101','-streamid','0:0x140','-streamid','1:0x141',
   '-mpegts_flags','+resend_headers','-pat_period','0.1','-pcr_period','50','-muxrate','12500000','-muxdelay','0.7','-f','mpegts',out];

@@ -1,3 +1,4 @@
+import {topFieldOptions} from './field-order.js';
 /** Offline diagnostic reference, not a certified DLNA profile or a device-name policy. */
 export const HD60_PROFILE = "AVC_TS_HD_60_AC3_T";
 import type {ExperimentalMediaConfig} from "./experimental-media.js";
@@ -10,7 +11,7 @@ export function rawHd60Config(baseline: ExperimentalMediaConfig, udn: string): E
 export function hd60Arguments(input: string, output: string) {
   return ["-hide_banner", "-nostdin", "-n", "-i", input, "-t", "150", "-map", "0:v:0", "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
     "-vf", "fps=60000/1001:round=near,tinterlace=interleave_top,format=yuv420p", "-fps_mode", "passthrough",
-    "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main", "-level:v", "4.0", "-flags:v", "+ilme+ildct", "-top", "1",
+    "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main", "-level:v", "4.0", "-flags:v", "+ilme+ildct", ...topFieldOptions(),
     "-g", "60", "-keyint_min", "60", "-bf", "0", "-refs", "1", "-b:v", "8M", "-maxrate", "10M", "-bufsize", "10M",
     "-x264-params", "interlaced=1:tff=1:nal-hrd=vbr:force-cfr=1:aud=1:repeat-headers=1:scenecut=0:rc-lookahead=0",
     "-c:a", "ac3", "-b:a", "384k", "-ar", "48000", "-ac", "2", "-mpegts_copyts", "0", "-muxdelay", "0.7",
