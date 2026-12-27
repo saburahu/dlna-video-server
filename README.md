@@ -1,3 +1,5 @@
+> **v0.7.1 開発候補** [Apple Silicon版の導入・更新・復旧](packaging/mac/README.md) ・ [変更内容](packaging/release-notes/0.7.1.md)。以下はWindows版の案内です。
+
 HDR runtime: Private bundles one FFmpeg 8.1.2 full; Public selects one external full build. No separate 7.1.1 colour path is needed. See packaging/HDR-INSTALL.md.
 
 > **正式版 v0.7.0** — [変更内容と既知の制限](packaging/release-notes/0.7.0.md)

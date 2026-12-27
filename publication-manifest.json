@@ -100,6 +100,17 @@
     "packaging/hdr-worker.mjs",
     "packaging/hdr-worker.test.mjs",
     "packaging/launch.mjs",
+    "packaging/mac-public.test.mjs",
+    "packaging/mac/README.md",
+    "packaging/mac/Start.command",
+    "packaging/mac/build.mjs",
+    "packaging/mac/check-recording.mjs",
+    "packaging/mac/check-upgrade.mjs",
+    "packaging/mac/formats.mjs",
+    "packaging/mac/hdr-probe.mjs",
+    "packaging/mac/media-version.mjs",
+    "packaging/mac/start.mjs",
+    "packaging/mac/verify.mjs",
     "packaging/node-runtime-lock.json",
     "packaging/playback-compatibility-gate.mjs",
     "packaging/playback-compatibility-gate.test.mjs",
@@ -135,6 +146,7 @@
     "packaging/release-notes/0.6.4.md",
     "packaging/release-notes/0.6.5.md",
     "packaging/release-notes/0.7.0.md",
+    "packaging/release-notes/0.7.1.md",
     "packaging/release-sync.mjs",
     "packaging/release-sync.test.mjs",
     "packaging/retire-pcr.mjs",
@@ -215,6 +227,7 @@
     "src/experimental-video-clock.ts",
     "src/experimental-vui.ts",
     "src/ffmpeg-log-lines.ts",
+    "src/field-order.ts",
     "src/file-fingerprint.ts",
     "src/folder-index.ts",
     "src/full-cadence.ts",
@@ -422,6 +435,7 @@
     "test/experimental-video.test.ts",
     "test/experimental-vui.test.ts",
     "test/external-ffmpeg.test.ts",
+    "test/field-order.test.ts",
     "test/fixtures/mpeg2-color-normalized-args.json",
     "test/fixtures/receiver-axes-observations.json",
     "test/fixtures/receiver-observations.json",
@@ -576,7 +590,7 @@
         "DBR-T1010",
         "X9900R"
       ],
-      "sha256": "96be267e0bddc1637a018ea8e2e783111eb2aa785890c8e86e1a2ba19f79d9d0"
+      "sha256": "78f5e242db0a28ae92ca7c8f438ef604e9862769b6fd03178b291849e9407fe6"
     },
     "CHANGELOG.md": {
       "models": [

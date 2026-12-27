@@ -10,7 +10,7 @@
 
 production依存はaribts 1.3.5とそのclosure（crc、buffer、base64-js、ieee754、iconv-lite、safer-buffer）。MITおよびBSD-3-Clauseです。開発依存TypeScriptはApache-2.0、tsx/esbuild/@types/node/undici-types等はMIT。正確なバージョンと本文はlockfile/third-partyを参照します。
 
-Node.jsはMITを主体とし、多数の第三者コンポーネントの表示を含みます。Node-only ZIPには実際に同梱する公式Node 24.22.0の完全なLICENSEをそのまま添付します。
+Node.jsはMITを主体とし、多数の第三者コンポーネントの表示を含みます。Node-only ZIPには実際に同梱する公式Node（Windows 24.22.0、Mac 24.24.0）の完全なLICENSEをそのまま添付します。
 
 ## FFmpeg: 別配置方式を採用
 

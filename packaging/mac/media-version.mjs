@@ -1,0 +1,2 @@
+export function acceptableVersion(v){const m=/^ff(?:mpeg|probe) version (\d+)\.(\d+)(?:\.(\d+))?/.exec(v);if(!m)return false;const[a,b,c]=m.slice(1).map(x=>Number(x||0));return a>7||a===7&&(b>1||b===1&&c>=2);}
+export function sameBuild(a,b){const fields=s=>[/^ff(?:mpeg|probe) version (\S+)/.exec(s)?.[1],/^built with (.+)$/m.exec(s)?.[1],/^configuration: (.+)$/m.exec(s)?.[1]];const x=fields(a),y=fields(b);return x.every((v,i)=>Boolean(v)&&v===y[i]);}
