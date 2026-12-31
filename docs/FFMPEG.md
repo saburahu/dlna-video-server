@@ -8,14 +8,14 @@ FFmpegは動画の検査・変換、ffprobeは形式やcodec情報の取得に�
 
 [FFmpeg公式のダウンロード案内](https://ffmpeg.org/download.html#build-windows)にはWindowsビルドの提供元として[Gyan](https://www.gyan.dev/ffmpeg/builds/)が掲載されています。FFmpeg公式がexeを直接配布しているという意味ではありません。広告のダウンロードボタンや無関係な配布サイトを使わないでください。
 
-PCと限定したREGZAテレビ・レコーダーで検証した構成は **Gyan 8.1.2 essentials build** です。[8.1.2の配布ページ](https://github.com/GyanD/codexffmpeg/releases/tag/8.1.2)のAssetsから `ffmpeg-8.1.2-essentials_build.zip` を選ぶと、その構成を再現できます。`Source code` はexeを含みません。ZIPを選べばWindowsの「すべて展開」を使えます。
+v0.7.1のWindows版の検証構成は **Gyan 8.1.2 full build** です。[8.1.2の配布ページ](https://github.com/GyanD/codexffmpeg/releases/tag/8.1.2)のAssetsから `ffmpeg-8.1.2-full_build.zip` を選んでください。従来のessentials buildでのSDR検証実績もありますが、HDRに必要なlibplaceboを含みません。[HDR導入ガイド](../packaging/HDR-INSTALL.md)を参照してください。`Source code` はexeを含みません。ZIPを選べばWindowsの「すべて展開」を使えます。
 
 **8.1.2は動作確認版であり、最新版・脆弱性がない版という意味ではありません。** 配布元の更新・[セキュリティ情報](https://ffmpeg.org/security.html)も確認してください。新しい版や別提供元のビルドを使う場合、Setupの検査を通っても再生互換性は未検証です。今回の文書更新でruntimeを別版へ変更していません。7.1.1はSetupで拒否されます。
 
 ## 展開してbinを選ぶ
 
 1. FFmpegのZIPをアプリや録画とは別のローカルフォルダへすべて展開します。
-2. 展開した `ffmpeg-8.1.2-essentials_build` → `bin` を開きます。
+2. 展開した `ffmpeg-8.1.2-full_build` → `bin` を開きます。
 3. 同じフォルダに `ffmpeg.exe` と `ffprobe.exe` があることを確認します。拡張子を隠す設定では `ffmpeg`／`ffprobe` と見える場合があります。
 4. エクスプローラーのbinのアドレス欄を選び、表示されたフルパスをコピーします。
 5. Setupの `FFmpeg bin directory` に貼り付けます。
@@ -23,7 +23,7 @@ PCと限定したREGZAテレビ・レコーダーで検証した構成は **Gyan
 例えば実際に次のように配置した場合、指定するのは最後のbinまでです。
 
 ```text
-C:\Tools\ffmpeg-8.1.2-essentials_build\bin
+C:\Tools\ffmpeg-8.1.2-full_build\bin
   ffmpeg.exe
   ffprobe.exe
 ```

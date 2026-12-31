@@ -1,83 +1,85 @@
-> **v0.7.1 開発候補** [Apple Silicon版の導入・更新・復旧](packaging/mac/README.md) ・ [変更内容](packaging/release-notes/0.7.1.md)。以下はWindows版の案内です。
-
-HDR runtime: Private bundles one FFmpeg 8.1.2 full; Public selects one external full build. No separate 7.1.1 colour path is needed. See packaging/HDR-INSTALL.md.
-
-> **正式版 v0.7.0** — [変更内容と既知の制限](packaging/release-notes/0.7.0.md)
-
-
-
-v0.4.4：放送メタデータと番組時間軸によるシーンジャンプを統合。X9900R／DBR-T1010の確認範囲・境界制限は[リリースノート](packaging/release-notes/0.4.4.md)を参照。
-
 # DLNA Video Server
 
-> v0.4.4：放送情報・番組時間軸・シーンジャンプを改善。境界復号警告と既存のWMV Seek等の制限があります。
+**PCに保存した録画や動画を、テレビの大画面で。**
 
-[Private／Public共通 v0.4.4の変更・確認範囲・既知制限](packaging/release-notes/0.4.4.md)。
+Windows PCやApple SiliconのMacを家庭内LANのメディアサーバーにして、手元の動画をテレビから選んで再生できる無料のDLNAサーバーです。REGZAテレビ・レコーダーとの互換性を重視しており、必要に応じて再生できる形式へサーバー側で変換します。VLCでも元の動画をそのまま視聴できます（対応する形式の場合）。
 
-**v0.7.0**。限定2音声の条件は[複数音声](docs/MULTI-AUDIO.md)、未解決の音声終端・REGZAレコーダーの復帰不能事象は[既知の問題](docs/KNOWN-ISSUES.md)を確認してください。
+## 主な特徴
 
-Windows PC上の録画・動画を家庭内LANへ配信する、**REGZAテレビ・レコーダー向けの互換性を重視したDLNAサーバー**です。VLC向けにはDirect Playも提供します。本ソフトウェアは独立したオープンソースプロジェクトであり、REGZAのメーカーによる公式製品・公式ソフトウェアではありません。**サーバー自体に録画・チューナー制御機能はありません。** 適法に利用できる平文メディアを扱い、DRM・DTCP-IP・放送の暗号化を解除する機能は提供しません。
+- **いつものテレビで視聴**：保存した録画TSやMP4、MKV、AVI、WMV／ASFなどをテレビの「録画番組」から参照。複数の保存先やサブフォルダーも登録できます。
+- **事前変換は不要**：対応するREGZA受信機と動画については、再生時に互換性を重視した変換（JIT）を実行。VLCには元ファイルの直接配信（Direct Play）を優先します。
+- **録画の再生を便利に**：通常の非保護放送TSではPCR索引によるシークに対応。条件により番組情報やシーンジャンプ、複数音声を利用できます。
+- **フォルダーを自動更新**：新規導入では30分ごとに差分スキャン。手動でもすぐスキャンを開始でき、管理画面で解析状況を確認できます。
+- **Windows・Mac対応**：配布ZIPにNode.jsを同梱。別途FFmpegとffprobeを用意するだけで、開発環境のインストールは不要です。
 
-**[最新版のダウンロード](https://github.com/saburahu/dlna-video-server/releases/latest)** → AssetsのWindows ZIPを選びます。`Source code (zip)` は利用者向け配布版ではありません。
+## ダウンロード
 
-## できること・必要なもの
+最新正式版 **v0.7.1** / [リリースノート・全配布ファイル](https://github.com/saburahu/dlna-video-server/releases/tag/v0.7.1)
 
-- TS、MP4、MKV、AVI、WMV／ASFなどを「録画番組 → すべて／フォルダ別」から参照。保存先は複数登録でき、サブフォルダも探索します。
-- 対応するREGZAテレビ・レコーダーには必要に応じて互換性を重視したJIT変換を行い、VLCには可能な範囲で元ファイルをそのまま配信します。変換は最大2本同時。対応可否は実際のcodec・機器で変わります。
-- 新規導入では全対応メディアを30分ごとに差分更新。手動再スキャンは待ち時間なく開始できます。既存の保存済み間隔は保持します。詳しくは[メディアスキャン](docs/MEDIA-SCAN.md)。TSのPCR索引は空き時間に準備します。
-- 配布対象はWindows 10／11 **x64**。今回の導入試験はWindows 11で、Windows 10のクリーンVM試験は未実施です。
-- Node.jsは同梱済み。Git・npm・TypeScriptの導入は不要です。**FFmpegとffprobeは別途必要**です。SDRの変換にはCPUを使用します。HDRは対応するGPUドライバーとVulkanが必要です。
+| 対応環境 | 配布ZIP | SHA-256 |
+| --- | --- | --- |
+| Windows 10／11 x64 | [Windows版をダウンロード](https://github.com/saburahu/dlna-video-server/releases/download/v0.7.1/DLNA-Video-Server-Public-0.7.1-94594ce-windows-x64.zip) | [チェックサム](https://github.com/saburahu/dlna-video-server/releases/download/v0.7.1/DLNA-Video-Server-Public-0.7.1-94594ce-windows-x64.zip.sha256) |
+| Mac（Apple Silicon／arm64） | [Mac版をダウンロード](https://github.com/saburahu/dlna-video-server/releases/download/v0.7.1/DLNA-Video-Server-Public-0.7.1-94594ce-macos-arm64.zip) | [チェックサム](https://github.com/saburahu/dlna-video-server/releases/download/v0.7.1/DLNA-Video-Server-Public-0.7.1-94594ce-macos-arm64.zip.sha256) |
 
-## 初回再生まで
+GitHubの `Source code (zip)` ではなく、利用するOSの配布ZIPを選んでください。v0.7.1の配布ZIPに残る「候補版」「開発候補」などの表記は古い文書の記述で、両OSの配布物は正式版です。
 
-1. Windows ZIPをダウンロードし、**すべて展開**します。ZIP内から直接実行しないでください。
-2. [FFmpeg導入ガイド](docs/FFMPEG.md)に従い、`ffmpeg.exe` と `ffprobe.exe` のある **binフォルダ**を用意します。PCおよび限定したREGZA受信機で検証した版は8.1.2です。最新版という意味ではありません。
-3. `Setup.cmd` を開き、FFmpegのbin等を入力します。録画フォルダは空欄で完了でき、起動後に管理画面「設定」から追加できます。[入力項目ごとの説明](docs/SETUP.md)を参照してください。
-4. Setupは最後にサーバーを起動し、管理画面を開きます。**起動済みならStart.cmdを重ねて実行する必要はありません。** Windows FirewallはPrivateネットワークだけ許可します。
-5. テレビ等で指定したサーバー名 →「録画番組」→「すべて」または「フォルダ別」→ 動画を選びます。
+**安全のため、共有してよい録画・動画だけを登録してください。** 信頼できる家庭内LAN専用です。外部へのポート開放はしないでください（メディア閲覧の利用者別認証・TLSはありません）。
 
-管理画面は**サーバーPC自身の** `http://localhost:19090`（ポート変更時はその番号）です。**別PCからの管理は現版ではできません。** DLNAで動画を見る機器は別PC・テレビでも構いません。認証付きLAN管理は未実装です。
+## 使い始める
 
-v0.2.3では端末探索失敗後の自動復旧を改善しました。v0.2.0 ZIPやRelease添付の初期文書より、このWeb版の手順を優先してください。v0.2.2は全メディア再スキャンと状態表示を改善し、新規導入の自動間隔を30分にした版です。保存済み間隔・再生方式・runtimeは維持します。v0.2.1のSetup終了コード修正も含みます。[変更履歴](CHANGELOG.md)
+### Windows x64
 
-## 動作実績と困ったとき
+1. 配布ZIPのSHA-256を確認して、書き込み可能なローカルフォルダーに**すべて展開**します。ZIP内から直接実行しないでください。
+2. [FFmpeg導入ガイド](docs/FFMPEG.md)に従い、`ffmpeg.exe` と `ffprobe.exe` があるbinフォルダーを用意します。v0.7.1の検証構成はGyan 8.1.2 fullです。
+3. `Setup.cmd` を開き、FFmpegのbinなどを指定します。録画フォルダーは後から管理画面で登録できます。[入力項目の説明](docs/SETUP.md)
+4. Setupが起動したら、同じPCで管理画面（既定は `http://localhost:19090`）を開き、録画・動画フォルダーを登録します。起動済みの場合、`Start.cmd` を重ねて実行する必要はありません。Windows FirewallはPrivateネットワークのみ許可してください。
 
-[対応形式・受信機の制限](docs/COMPATIBILITY.md)を確認してください。一部のREGZAテレビ・レコーダーで再生・音声切替・Seekの実績がありますが、REGZA全製品や全ファイルの動作保証ではありません。REGZA以外のメーカー製品で動作確認済みとは案内していません。PC自動検証と受信機での確認範囲は異なります。
+### Apple Silicon Mac
+
+1. ZIPとチェックサムを同じフォルダーに置いて照合し、展開します。
+2. FFmpegとffprobeを用意します。Homebrewを使用する場合は `brew install ffmpeg-full molten-vk` で導入できます（既存の依存パッケージが更新されることがあります）。
+3. 外付けディスクやNASを接続し、`Start.command` を開きます。同じMacで管理画面（`http://localhost:19091/`）を開き、録画・動画フォルダーを追加してスキャンします。
+4. 停止するには起動したターミナルで Control+C を押します。
+
+詳しい[Mac版の導入・更新・復旧、署名に関する注意事項](packaging/mac/README.md)を確認してください。Intel Macには対応していません。M1 Pro・macOS 27.3.1で検証しており、別のMacや旧OS、外部ツールの要件は未確認です。
+
+### テレビやVLCで見る
+
+同じLANに接続し、テレビやレコーダーのネットワークメディアサーバー一覧、またはVLCのUPnP一覧からサーバー名を選びます。「録画番組」→「すべて」または「フォルダ別」から見たい動画を選択してください。解析中は再生準備が整っていない場合があります。
+
+管理画面・管理APIはサーバー自身のlocalhostからのみアクセス可能です。別のPC・テレビでのDLNA視聴とは区別してください。
+
+## 対応環境と制限
+
+- 対応する動画形式・再生方式の詳細は[互換性一覧](docs/COMPATIBILITY.md)を参照してください。拡張子だけで再生可否は決まりません。受信機の実装や入力のコーデック・構成によって変わります。
+- 一部のREGZAテレビ・レコーダーで再生・音声切替・Seekの実績がありますが、全製品・全ファイルの動作を保証するものではありません。他メーカー製品での動作は未確認です。
+- 同時JIT変換は最大2本。高負荷時は供給不足で映像が途切れる場合があります。
+- HDRは対応するGPU・ドライバーと起動時の検査が必要です。Macは合格時にHLG→SDR変換が有効になります。MacでのPQ変換は対象外です。[WindowsのHDR導入ガイド](packaging/HDR-INSTALL.md)・[MacのHDR条件](packaging/mac/README.md#別のffmpegを使う場合)
+- 一部形式の音声終端エラー、REGZAレコーダーでの再生系復帰不能事象、59.94pでの映像飛びなどは[既知の問題](docs/KNOWN-ISSUES.md)を確認してください。同じ動画で機器が正常に復帰しない場合は再試行を繰り返さないでください。
+- Windowsでの導入試験はWindows 11で実施し、Windows 10のクリーンVM試験は未実施です。今回の両OS最終照合にテレビ実機での再試験、長編動画の自然終了、NAS切断からの復帰は含まれていません。
+
+本ソフトは独立したオープンソースプロジェクトで、REGZAのメーカーによる公式製品・公式ソフトウェアではありません。サーバー自体に録画・チューナー制御機能はありません。適法に利用できる平文のメディアを扱い、DRM・DTCP-IP・放送の暗号化を解除する機能は提供しません。
+
+## 困ったとき
 
 | 症状 | 最初に見るページ |
-|---|---|
+| --- | --- |
 | テレビにサーバー／番組が見えない | [接続・一覧](docs/TROUBLESHOOTING.md#サーバーが見つからない) |
 | 再生できない・黒画面・無音・AVIが崩れる | [再生](docs/TROUBLESHOOTING.md#選択すると再生できませんになる) |
 | 開始が遅い・タイムバーなし・Seek不可 | [PCR索引とSeek](docs/TROUBLESHOOTING.md#pcr索引とseek) |
-| FFmpegが認識されない | [FFmpegの確認](docs/FFMPEG.md#認識されないとき) |
-| 更新・移行・削除をしたい | [バックアップと更新](docs/UPDATE.md) |
+| FFmpegが認識されない（Windows） | [FFmpegの確認](docs/FFMPEG.md#認識されないとき) |
+| 更新・移行・削除をしたい | [Windows版のバックアップと更新](docs/UPDATE.md) · [Mac版のバックアップと更新](packaging/mac/README.md#更新と復旧) |
 | 不具合を報告したい | [ログの採り方](docs/LOGS.md) → [Issues](https://github.com/saburahu/dlna-video-server/issues/new/choose) |
 
-**信頼できる家庭内LAN専用です。インターネットへポートを開放しないでください。** メディア閲覧に利用者別認証やTLSはありません。[セキュリティ](docs/SECURITY.md)
+Windowsでサーバーが見えない場合は `Diagnose.cmd` を実行すると、現在のネットワーク・実行パス・受信規則を読み取り診断します（設定変更なし）。[ファイアウォール診断](docs/FIREWALL.md)
 
-本体は[MIT License](LICENSE)、Copyright (c) 2026 saburahu。[第三者ライセンス](third-party/README.md)。開発する方は[開発・ビルド手順](docs/DEVELOPMENT.md)を参照してください。
+## さらに詳しく
 
+- [変更履歴](CHANGELOG.md)・[v0.7.1の変更内容](packaging/release-notes/0.7.1.md)・[v0.7.0の変更内容と制限](packaging/release-notes/0.7.0.md)
+- [メディアスキャン](docs/MEDIA-SCAN.md)（TSのPCR索引はバックグラウンドで準備。既存の保存済みスキャン間隔は保持されます）・[端末探索の復旧](docs/CLIENT-DISCOVERY.md)
+- [放送メタデータ・番組時間軸・シーンジャンプ](packaging/release-notes/0.4.4.md)・[限定2音声の条件](docs/MULTI-AUDIO.md)
+- [SD WMV3／WMA Proの対応条件](WMA_PRO_AUTOMATIC_INPUT.md)・[MKV／1080p MP4の受信機別CFR](REGZA_CONTAINER_CFR.md)・[撮影動画・HDR等の検証記録](packaging/release-notes/0.6.0-rc.7.md)
+- [旧名称版からの更新・互換性](docs/BRANDING.md)・[セキュリティ](docs/SECURITY.md)
+- [開発・ビルド手順](docs/DEVELOPMENT.md)
 
-v0.2.3の端末探索復旧については[詳しい説明](docs/CLIENT-DISCOVERY.md)を参照してください。既存の設定・UDN・catalog・PCR索引は保持します。
-
-名称変更前からの更新と内部名称の維持については [名称変更・互換性](docs/BRANDING.md) を参照してください。
-
-TVから見えない場合はDiagnose.cmdを実行してください。Windowsの現在のネットワーク・実行パス・受信規則を読み取り診断し、設定変更は行いません。詳細は [ファイアウォール診断](docs/FIREWALL.md) を参照してください。
-
-### v0.4.1候補：WMV3 / WMA Pro入力
-
-適格な受信機互換性profileとSD WMV3 Main / WMA Proの技術条件から、素材登録なしで入力を自動選択します。
-再生開始・2音声・SeekのPC検証と、未解決の自然EOF制限は別です。
-[対応条件と検証範囲](WMA_PRO_AUTOMATIC_INPUT.md)を確認してください。技術条件付きの対応であり、全WMA Pro・全受信機の保証ではありません。
-
-### v0.4.1候補：MKV／1080p MP4の受信機別CFR
-
-互換性プロファイルと入力の技術条件から通常CFRを自動選択します。VFR系受信機の既存処理は維持します。
-[対応条件・安全監査・検証範囲](REGZA_CONTAINER_CFR.md)を確認してください。診断A/B機能は通常版に含めません。
-
-## v0.6.0-rc.7 配布候補
-
-スマートフォンMOVの回転、高fps・混在cadence、フルレンジ、音声なし、HLG入力の対応範囲を広げました。実機確認と既知の制限は [rc.7リリースノート](packaging/release-notes/0.6.0-rc.7.md) に記載しています。
-
-変更内容と既知の制限は [変更履歴](CHANGELOG.md) を参照してください。既存の29.97p、VFR、インターレース、MPEG-2、録画TSの配信経路は継続します。
-HDR処理の経路選択と既知の制限は [HDR導入ガイド](packaging/HDR-INSTALL.md) を参照してください。
+本体は[MIT License](LICENSE)、Copyright (c) 2026 saburahu。[第三者ライセンス](third-party/README.md)を参照してください。

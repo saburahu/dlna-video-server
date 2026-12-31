@@ -1,4 +1,4 @@
-# DLNA Video Server Public 0.7.1 候補版（Apple Silicon）
+# DLNA Video Server Public v0.7.1（Apple Silicon）
 
 家庭内LANのテレビに平文の録画TSと動画を配信します。視聴端末を認証しないため、信頼できるLANだけで使用してください。ルーターのポート開放は不要です。共有してよいフォルダーだけを登録してください。
 
